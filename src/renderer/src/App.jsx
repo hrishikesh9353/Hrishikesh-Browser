@@ -57,6 +57,17 @@ function isDarkColor(hex) {
   const blue = Number.parseInt(value.slice(4, 6), 16)
   return red * 0.299 + green * 0.587 + blue * 0.114 < 145
 }
+
+function getHrxAiGreeting(date) {
+  const hour = date.getHours()
+  if (hour >= 5 && hour < 12) return 'Good morning'
+  if (hour >= 12 && hour < 17) return 'Good afternoon'
+  return 'Good evening'
+}
+
+async function getHrxAiAccessToken() {
+  return (await supabase?.auth.getSession())?.data?.session?.access_token || ''
+}
 // The icon names come from the fixed shortcut list above.
 // eslint-disable-next-line react/prop-types
 function ShortcutLogo({ name }) {
@@ -356,6 +367,10 @@ function parseHrxAgentAction(content) {
 function App() {
   const addressInputRef = useRef(null)
   const bookmarkImportRef = useRef(null)
+  const hrxAiFileInputRef = useRef(null)
+  const hrxAiPhotoInputRef = useRef(null)
+  const hrxAiCameraVideoRef = useRef(null)
+  const hrxAiCameraStreamRef = useRef(null)
   const [addressQuery, setAddressQuery] = useState('')
   const [homeQuery, setHomeQuery] = useState('')
   const [activeTheme, setActiveTheme] = useState(themes[0])
@@ -410,6 +425,37 @@ function App() {
   const [accountPageTabId, setAccountPageTabId] = useState(null)
   const [helpPageTabId, setHelpPageTabId] = useState(null)
   const [hrxAiPageTabId, setHrxAiPageTabId] = useState(null)
+  const [hrxAiGreetingTime, setHrxAiGreetingTime] = useState(() => new Date())
+  const [hrxAiDarkMode, setHrxAiDarkMode] = useState(
+    () => window.localStorage.getItem('hrx-ai-dark-mode') === 'on'
+  )
+  const [hrxAiSidebarOpen, setHrxAiSidebarOpen] = useState(true)
+  const [hrxAiTemporary, setHrxAiTemporary] = useState(false)
+  const [hrxAiToolNotice, setHrxAiToolNotice] = useState('')
+  const [hrxAiAttachMenuOpen, setHrxAiAttachMenuOpen] = useState(false)
+  const [hrxAiWebSearch, setHrxAiWebSearch] = useState(false)
+  const [hrxAiThinkLonger, setHrxAiThinkLonger] = useState(false)
+  const [hrxAiDeepResearch, setHrxAiDeepResearch] = useState(false)
+  const [hrxAiResearchBusy, setHrxAiResearchBusy] = useState(false)
+  const [hrxAiResearchProgress, setHrxAiResearchProgress] = useState('')
+  const [hrxAiSources, setHrxAiSources] = useState([])
+  const [hrxAiCloudReady, setHrxAiCloudReady] = useState(false)
+  const [hrxAiPlan, setHrxAiPlan] = useState('free')
+  const [hrxAiPlanModalOpen, setHrxAiPlanModalOpen] = useState(false)
+  const [hrxAiProfileMenuOpen, setHrxAiProfileMenuOpen] = useState(false)
+  const [hrxAiActiveSection, setHrxAiActiveSection] = useState('Chat')
+  const [hrxAiWorkspaceData, setHrxAiWorkspaceData] = useState(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem('hrx-ai-workspace-data') || '{}')
+    } catch {
+      return {}
+    }
+  })
+  const [hrxAiWorkspaceDraft, setHrxAiWorkspaceDraft] = useState('')
+  const hrxAiChatScrollRef = useRef(null)
+  const hrxAiAutoScrollRef = useRef(true)
+  const hrxAiBackendRequestRef = useRef(null)
+  const [hrxAiCameraOpen, setHrxAiCameraOpen] = useState(false)
   const [hrxAiModel, setHrxAiModel] = useState('')
   const [hrxAiModels, setHrxAiModels] = useState([])
   const [hrxAiStatus, setHrxAiStatus] = useState('Checking local AI…')
@@ -424,6 +470,7 @@ function App() {
   })
   const [activeHrxAiConversationId, setActiveHrxAiConversationId] = useState(null)
   const [hrxAiConversationSearch, setHrxAiConversationSearch] = useState('')
+  const hrxAiConversationSearchRef = useRef(null)
   const [hrxAiSystemPrompt, setHrxAiSystemPrompt] = useState(
     () => window.localStorage.getItem('hrx-ai-system-prompt') || ''
   )
@@ -432,6 +479,9 @@ function App() {
   )
   const [hrxAiPendingImage, setHrxAiPendingImage] = useState(null)
   const [hrxAiAttachmentText, setHrxAiAttachmentText] = useState('')
+  const [hrxAiAttachmentName, setHrxAiAttachmentName] = useState('')
+  const hrxAiAttachMenuRef = useRef(null)
+  const hrxAiProfileMenuRef = useRef(null)
   const hrxAiStreamRequestRef = useRef(null)
   const [hrxAiInput, setHrxAiInput] = useState('')
   const [hrxAiBusy, setHrxAiBusy] = useState(false)
@@ -439,6 +489,135 @@ function App() {
   const [hrxAgentMode, setHrxAgentMode] = useState(
     () => window.localStorage.getItem('hrx-agent-mode') === 'on'
   )
+
+  useEffect(() => {
+    const chat = hrxAiChatScrollRef.current
+    if (chat && hrxAiAutoScrollRef.current)
+      chat.scrollTo({ top: chat.scrollHeight, behavior: 'smooth' })
+  }, [hrxAiMessages, hrxAiBusy])
+
+  useEffect(() => {
+    if (!hrxAiCloudReady || !hrxAccountUser || hrxAiTemporary) return undefined
+    const timer = window.setTimeout(async () => {
+      const token = await getHrxAiAccessToken()
+      if (token)
+        await window.api.hrxAiBackendRequest('/api/ai/conversations', token, {
+          conversations: hrxAiConversations
+        })
+    }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [hrxAiCloudReady, hrxAccountUser, hrxAiTemporary, hrxAiConversations])
+
+  useEffect(() => {
+    if (!hrxAiAttachMenuOpen) return undefined
+    const close = (event) => {
+      if (event.type === 'keydown' && event.key === 'Escape') setHrxAiAttachMenuOpen(false)
+      if (
+        event.type === 'mousedown' &&
+        !hrxAiAttachMenuRef.current?.contains(event.target) &&
+        !event.target.closest('.hrx-ai-attach-button')
+      )
+        setHrxAiAttachMenuOpen(false)
+    }
+    document.addEventListener('keydown', close)
+    document.addEventListener('mousedown', close)
+    return () => {
+      document.removeEventListener('keydown', close)
+      document.removeEventListener('mousedown', close)
+    }
+  }, [hrxAiAttachMenuOpen])
+
+  useEffect(() => {
+    if (!hrxAiProfileMenuOpen) return undefined
+    const close = (event) => {
+      if (event.type === 'keydown' && event.key === 'Escape') setHrxAiProfileMenuOpen(false)
+      if (event.type === 'mousedown' && !hrxAiProfileMenuRef.current?.contains(event.target))
+        setHrxAiProfileMenuOpen(false)
+    }
+    document.addEventListener('keydown', close)
+    document.addEventListener('mousedown', close)
+    return () => {
+      document.removeEventListener('keydown', close)
+      document.removeEventListener('mousedown', close)
+    }
+  }, [hrxAiProfileMenuOpen])
+
+  useEffect(() => {
+    const focusSearch = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        hrxAiConversationSearchRef.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', focusSearch)
+    return () => document.removeEventListener('keydown', focusSearch)
+  }, [])
+
+  const updateHrxAiWorkspaceData = (next) => {
+    setHrxAiWorkspaceData(next)
+    window.localStorage.setItem('hrx-ai-workspace-data', JSON.stringify(next))
+  }
+  const openHrxAiSection = (section) => {
+    setHrxAiActiveSection(section)
+    if (section === 'Chat') return
+    if (
+      section === 'Projects' ||
+      section === 'Library' ||
+      section === 'Canvas & Artifacts' ||
+      section === 'Scheduled Tasks' ||
+      section === 'My Assistants'
+    ) {
+      setHrxAiToolNotice('')
+      return
+    }
+    setHrxAiToolNotice(
+      'Connectors open their official sites. Full account sync needs each service’s OAuth/API setup.'
+    )
+  }
+  const startHrxAiUpgrade = async (planName) => {
+    try {
+      const token = await getHrxAiAccessToken()
+      if (!token) throw new Error('Sign in to Hrishikesh before upgrading.')
+      const order = await window.api.hrxAiBackendRequest('/api/plan/order', token, {
+        plan: planName
+      })
+      if (!order.ok) throw new Error(order.error || 'Could not create the payment order.')
+      if (!window.Razorpay) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+          script.onload = resolve
+          script.onerror = () => reject(new Error('Razorpay Checkout could not load.'))
+          document.head.appendChild(script)
+        })
+      }
+      const checkout = new window.Razorpay({
+        key: order.keyId,
+        amount: order.amount,
+        currency: order.currency,
+        name: 'Hrishikesh AI',
+        description: `${planName.toUpperCase()} plan`,
+        order_id: order.id,
+        handler: async (payment) => {
+          const verified = await window.api.hrxAiBackendRequest('/api/plan/verify', token, {
+            plan: planName,
+            orderId: payment.razorpay_order_id,
+            paymentId: payment.razorpay_payment_id,
+            signature: payment.razorpay_signature
+          })
+          if (!verified.ok) {
+            setHrxAiToolNotice(verified.error || 'Payment verification failed.')
+            return
+          }
+          setHrxAiPlan(verified.plan)
+          setHrxAiToolNotice(`Plan upgraded to ${verified.plan.toUpperCase()}.`)
+        }
+      })
+      checkout.open()
+    } catch (error) {
+      setHrxAiToolNotice(error.message)
+    }
+  }
   const [hrxAgentLog, setHrxAgentLog] = useState(() => {
     try {
       const log = JSON.parse(window.localStorage.getItem('hrx-agent-log') || '[]')
@@ -661,6 +840,11 @@ function App() {
     0.1
   )
   const networkMeterScale = Math.max(20, 2 ** (Math.ceil(Math.log2(peakNetworkMbps)) + 1))
+
+  useEffect(() => {
+    const greetingTimer = window.setInterval(() => setHrxAiGreetingTime(new Date()), 60_000)
+    return () => window.clearInterval(greetingTimer)
+  }, [])
 
   useEffect(() => {
     const applyState = (state) => {
@@ -1558,6 +1742,42 @@ function App() {
         setHrxAiMessages(savedMessages)
         window.localStorage.setItem('hrx-ai-conversations', JSON.stringify(migrated))
       }
+      try {
+        const token = await getHrxAiAccessToken()
+        if (token) {
+          const [plan, remote] = await Promise.all([
+            window.api.hrxAiBackendRequest('/api/plan', token),
+            window.api.hrxAiBackendRequest('/api/ai/conversations', token)
+          ])
+          if (plan.ok) {
+            setHrxAiPlan(plan.plan || 'free')
+            if (!plan.schemaReady)
+              setHrxAiToolNotice(
+                'Account sync/plan tables are not installed yet. Run backend/supabase/schema.sql in Supabase SQL Editor.'
+              )
+          }
+          if (remote.ok && Array.isArray(remote.conversations) && remote.conversations.length) {
+            const merged = [
+              ...remote.conversations,
+              ...hrxAiConversations.filter(
+                (local) => !remote.conversations.some((cloud) => cloud.id === local.id)
+              )
+            ].slice(0, 100)
+            setHrxAiConversations(merged)
+            window.localStorage.setItem('hrx-ai-conversations', JSON.stringify(merged))
+            setHrxAiCloudReady(true)
+          } else if (remote.ok && hrxAiConversations.length) {
+            await window.api.hrxAiBackendRequest('/api/ai/conversations', token, {
+              conversations: hrxAiConversations
+            })
+            setHrxAiCloudReady(true)
+          } else if (remote.ok) {
+            setHrxAiCloudReady(true)
+          }
+        }
+      } catch {
+        /* Local chat remains available while account sync is offline. */
+      }
       if (result?.ok) {
         const models = result.models || []
         setHrxAiModels(models)
@@ -1578,6 +1798,7 @@ function App() {
   }
 
   const persistHrxAiConversation = (id, messages) => {
+    if (hrxAiTemporary) return
     const prior = hrxAiConversations.find((item) => item.id === id)
     const firstUserMessage = messages.find((message) => message.role === 'user')?.content || ''
     const conversation = {
@@ -1622,9 +1843,59 @@ function App() {
       setHrxAiAttachmentText(
         `[Attached file: ${file.name}]\n${String(reader.result).slice(0, 80000)}`
       )
+      setHrxAiAttachmentName(file.name)
       setHrxAiNotice(`Attached ${file.name}. Its text will be sent to the selected local model.`)
     }
     reader.readAsText(file)
+  }
+
+  useEffect(() => {
+    if (!hrxAiCameraOpen) return undefined
+    let cancelled = false
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return undefined
+    }
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop())
+          return
+        }
+        hrxAiCameraStreamRef.current = stream
+        if (hrxAiCameraVideoRef.current) hrxAiCameraVideoRef.current.srcObject = stream
+      })
+      .catch(() => {
+        setHrxAiNotice('Camera permission was denied or no camera is available.')
+        setHrxAiCameraOpen(false)
+      })
+    return () => {
+      cancelled = true
+      hrxAiCameraStreamRef.current?.getTracks().forEach((track) => track.stop())
+      hrxAiCameraStreamRef.current = null
+    }
+  }, [hrxAiCameraOpen])
+
+  const captureHrxAiCameraFrame = () => {
+    const video = hrxAiCameraVideoRef.current
+    if (!video?.videoWidth || !video.videoHeight) {
+      setHrxAiNotice('Camera is still starting. Try again in a moment.')
+      return
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = video.videoWidth
+    canvas.height = video.videoHeight
+    canvas.getContext('2d')?.drawImage(video, 0, 0)
+    const preview = canvas.toDataURL('image/jpeg', 0.9)
+    setHrxAiPendingImage({
+      name: 'Camera capture.jpg',
+      base64: preview.split(',')[1] || '',
+      preview
+    })
+    setHrxAiCameraOpen(false)
+    setHrxAiNotice(
+      'Camera image attached. Send a message to analyze it with your local vision model.'
+    )
   }
 
   const submitHrxAiMessage = async (event) => {
@@ -1644,6 +1915,25 @@ function App() {
       setHrxAiNotice('Install a local model in Ollama, then press Check connection.')
       return
     }
+    hrxAiAutoScrollRef.current = true
+    let searchSources = []
+    if (hrxAiWebSearch && !hrxAiDeepResearch) {
+      setHrxAiNotice('Searching the web…')
+      const session = await supabase?.auth.getSession()
+      const token = session?.data?.session?.access_token
+      const search = token
+        ? await window.api.hrxAiBackendRequest('/api/search', token, { query: content })
+        : { ok: false, error: 'Sign in to Hrishikesh to use web search.' }
+      if (!search.ok) {
+        setHrxAiNotice(search.error || 'Web search failed.')
+        return
+      }
+      searchSources = search.results || []
+      setHrxAiSources(searchSources)
+    }
+    const context = searchSources.length
+      ? `\n\nWeb search results (use these sources; cite URLs):\n${searchSources.map((item) => `- ${item.title}: ${item.content} (${item.url})`).join('\n')}`
+      : ''
     const nextMessages = [...hrxAiMessages, { role: 'user', content }]
     setHrxAiMessages([...nextMessages, { role: 'assistant', content: '' }])
     const conversationId = activeHrxAiConversationId || crypto.randomUUID()
@@ -1652,9 +1942,34 @@ function App() {
     hrxAiStreamRequestRef.current = requestId
     setHrxAiInput('')
     setHrxAiAttachmentText('')
+    setHrxAiAttachmentName('')
     setHrxAiBusy(true)
     setHrxAiNotice('')
     try {
+      if (hrxAiDeepResearch) {
+        const session = await supabase?.auth.getSession()
+        const token = session?.data?.session?.access_token
+        if (!token) throw new Error('Sign in to Hrishikesh to use Deep Research.')
+        setHrxAiResearchBusy(true)
+        setHrxAiResearchProgress('Searching 3 perspectives…')
+        const researchId = crypto.randomUUID()
+        hrxAiBackendRequestRef.current = researchId
+        const result = await window.api.hrxAiBackendRequest(
+          '/api/ai/deep-research',
+          token,
+          { query: content },
+          researchId
+        )
+        if (!result.ok) throw new Error(result.error || 'Deep Research could not complete.')
+        setHrxAiSources(result.sources || [])
+        const report =
+          result.report ||
+          `Research collected ${result.sources?.length || 0} sources. A hosted synthesis model is not configured yet. Review the sources below.`
+        const answeredMessages = [...nextMessages, { role: 'assistant', content: report }]
+        setHrxAiMessages(answeredMessages)
+        persistHrxAiConversation(conversationId, answeredMessages)
+        return
+      }
       const agentInstructions = hrxAgentMode
         ? 'You may propose one Hrishikesh app action only when useful. Never claim it was executed. Propose only a whitelisted action as a final fenced block: ```hrx-action then JSON {"name":"open_tab|navigate|add_bookmark|add_shortcut|set_theme|switch_workspace|screenshot|save_code","args":{...}} then ```. Do not propose shell, system commands, arbitrary file paths, or deletes.'
         : ''
@@ -1662,11 +1977,15 @@ function App() {
         .filter(Boolean)
         .join('\n\n')
       const requestMessages = systemPrompt
-        ? [{ role: 'system', content: systemPrompt }, ...nextMessages]
-        : nextMessages
+        ? [{ role: 'system', content: `${systemPrompt}${context}` }, ...nextMessages]
+        : context
+          ? [{ role: 'system', content: context }, ...nextMessages]
+          : nextMessages
       const result = await window.api.askHrxAi(requestMessages, selectedModel, {
         requestId,
-        images: hrxAiPendingImage ? [hrxAiPendingImage.base64] : []
+        images: hrxAiPendingImage ? [hrxAiPendingImage.base64] : [],
+        thinkLonger: hrxAiThinkLonger,
+        temporary: hrxAiTemporary
       })
       if (result?.ok) {
         const answeredMessages = [...nextMessages, { role: 'assistant', content: result.answer }]
@@ -1676,11 +1995,14 @@ function App() {
         setHrxAiMessages(nextMessages)
         setHrxAiNotice(result?.reason || 'The local model could not answer.')
       }
-    } catch {
-      setHrxAiNotice('Could not reach the local model.')
+    } catch (error) {
+      setHrxAiNotice(error.message || 'Could not reach the local model.')
     } finally {
       hrxAiStreamRequestRef.current = null
+      hrxAiBackendRequestRef.current = null
       setHrxAiBusy(false)
+      setHrxAiResearchBusy(false)
+      setHrxAiResearchProgress('')
       setHrxAiPendingImage(null)
     }
   }
@@ -6373,25 +6695,156 @@ function App() {
           </section>
         )}
         {hrxAiPageTabId === activeTabId && hrxAiPageTabId !== null && (
-          <section className="hrx-ai-page" aria-labelledby="hrx-ai-title">
+          <section
+            className={`hrx-ai-page hrx-ai-workspace${hrxAiDarkMode ? '' : ' is-light'}${hrxAiSidebarOpen ? '' : ' sidebar-collapsed'}`}
+            aria-labelledby="hrx-ai-title"
+          >
             <header className="hrx-ai-topbar">
-              <div className="hrx-ai-brand">
-                <img src={browserMark} alt="" />
-                <span>HRISHIKESH</span>
-                <i>AI</i>
+              <div className="hrx-ai-topbar-left">
+                <button
+                  className="hrx-ai-sidebar-toggle"
+                  type="button"
+                  aria-label={hrxAiSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                  onClick={() => setHrxAiSidebarOpen((open) => !open)}
+                >
+                  ☰
+                </button>
+                <label className="hrx-ai-model-switcher">
+                  <span className="hrx-ai-model-glyph">H</span>
+                  <select
+                    aria-label="Select local AI model"
+                    value={hrxAiModel}
+                    disabled={!hrxAiModels.length}
+                    onChange={(event) => setHrxAiModel(event.target.value)}
+                  >
+                    {hrxAiModels.length ? (
+                      hrxAiModels.map((model) => (
+                        <option key={model} value={model}>
+                          {model}
+                        </option>
+                      ))
+                    ) : (
+                      <option value="">Local AI offline</option>
+                    )}
+                  </select>
+                  <span className="hrx-ai-model-caret">⌄</span>
+                </label>
               </div>
               <div className="hrx-ai-header-status">
                 <span className={hrxAiModels.length ? 'connected' : ''} />
                 {hrxAiStatus}
               </div>
+              <button
+                className={`hrx-ai-temporary-button${hrxAiTemporary ? ' active' : ''}`}
+                type="button"
+                aria-pressed={hrxAiTemporary}
+                onClick={() => {
+                  setHrxAiTemporary((temporary) => !temporary)
+                  setHrxAiToolNotice(
+                    hrxAiTemporary
+                      ? 'Temporary chat is off. New messages will be saved on this device.'
+                      : 'Temporary chat is on. This conversation will stay in memory and will not be saved.'
+                  )
+                  setActiveHrxAiConversationId(null)
+                  setHrxAiMessages([])
+                }}
+              >
+                ◌ <span>Temporary chat</span>
+              </button>
+              <button
+                className="hrx-ai-share-button"
+                type="button"
+                onClick={async () => {
+                  const transcript = hrxAiMessages
+                    .map(
+                      (item) => `${item.role === 'user' ? 'You' : 'Hrishikesh AI'}: ${item.content}`
+                    )
+                    .join('\n\n')
+                  if (!transcript) {
+                    setHrxAiToolNotice('Send a message first to share this chat.')
+                    return
+                  }
+                  try {
+                    await navigator.clipboard.writeText(transcript)
+                    setHrxAiToolNotice('Chat transcript copied to clipboard.')
+                  } catch {
+                    setHrxAiToolNotice('Clipboard permission was denied.')
+                  }
+                }}
+              >
+                ↗ <span>Share</span>
+              </button>
+              <button
+                className="hrx-ai-theme-button"
+                type="button"
+                aria-label={hrxAiDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={hrxAiDarkMode ? 'Light mode' : 'Dark mode'}
+                onClick={() => {
+                  const next = !hrxAiDarkMode
+                  setHrxAiDarkMode(next)
+                  window.localStorage.setItem('hrx-ai-dark-mode', next ? 'on' : 'off')
+                }}
+              >
+                {hrxAiDarkMode ? '☼' : '☾'}
+              </button>
               <button type="button" onClick={() => setHrxAiPageTabId(null)}>
                 × <span>Back to browser</span>
               </button>
             </header>
             <div className="hrx-ai-shell">
               <aside className="hrx-ai-conversation-list" aria-label="Saved conversations">
+                <div className="hrx-ai-sidebar-brand">
+                  <span className="hrx-ai-sidebar-logo">
+                    H<i />
+                  </span>
+                  <strong>
+                    Hrishikesh <em>AI</em>
+                  </strong>
+                </div>
+                <button
+                  className="hrx-ai-primary-new"
+                  type="button"
+                  onClick={() => {
+                    setActiveHrxAiConversationId(null)
+                    setHrxAiMessages([])
+                    setHrxAiNotice('')
+                  }}
+                >
+                  <span>＋</span> New chat
+                </button>
+                <label className="hrx-ai-chat-search">
+                  <span>⌕</span>
+                  <input
+                    ref={hrxAiConversationSearchRef}
+                    aria-label="Search conversations"
+                    placeholder="Search chats"
+                    value={hrxAiConversationSearch}
+                    onChange={(event) => setHrxAiConversationSearch(event.target.value)}
+                  />
+                  <kbd>⌘ K</kbd>
+                </label>
+                <nav className="hrx-ai-primary-nav" aria-label="AI workspace sections">
+                  {[
+                    ['▦', 'Projects'],
+                    ['▤', 'Library'],
+                    ['✳', 'My Assistants'],
+                    ['◇', 'Canvas & Artifacts'],
+                    ['◷', 'Scheduled Tasks'],
+                    ['⌘', 'Connectors & Apps']
+                  ].map(([icon, label]) => (
+                    <button
+                      type="button"
+                      key={label}
+                      className={hrxAiActiveSection === label ? 'active' : ''}
+                      onClick={() => openHrxAiSection(label)}
+                    >
+                      <span>{icon}</span>
+                      {label}
+                    </button>
+                  ))}
+                </nav>
                 <div className="hrx-ai-conversation-heading">
-                  <strong>Conversations</strong>
+                  <strong>RECENT CHATS</strong>
                   <button
                     type="button"
                     onClick={() => {
@@ -6400,18 +6853,20 @@ function App() {
                       setHrxAiNotice('')
                     }}
                   >
-                    ＋ New
+                    ＋
                   </button>
                 </div>
-                <input
-                  aria-label="Search conversations"
-                  placeholder="Search chats"
-                  value={hrxAiConversationSearch}
-                  onChange={(event) => setHrxAiConversationSearch(event.target.value)}
-                />
                 {hrxAiConversations
-                  .filter((conversation) =>
-                    conversation.title.toLowerCase().includes(hrxAiConversationSearch.toLowerCase())
+                  .filter(
+                    (conversation) =>
+                      conversation.title
+                        .toLowerCase()
+                        .includes(hrxAiConversationSearch.toLowerCase()) ||
+                      conversation.messages?.some((message) =>
+                        message.content
+                          ?.toLowerCase()
+                          .includes(hrxAiConversationSearch.toLowerCase())
+                      )
                   )
                   .sort(
                     (left, right) =>
@@ -6496,245 +6951,907 @@ function App() {
                       </button>
                     </div>
                   ))}
+                <div className="hrx-ai-sidebar-account" ref={hrxAiProfileMenuRef}>
+                  <span>{hrxAccountUser?.email?.slice(0, 1).toUpperCase() || 'H'}</span>
+                  <div>
+                    <strong>
+                      {hrxAccountUser?.user_metadata?.full_name ||
+                        hrxAccountUser?.email?.split('@')[0] ||
+                        'Hrishikesh'}
+                    </strong>
+                    <small>{hrxAiPlan.toUpperCase()} plan · Account</small>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Account settings"
+                    aria-expanded={hrxAiProfileMenuOpen}
+                    onClick={() => setHrxAiProfileMenuOpen((open) => !open)}
+                  >
+                    ⚙
+                  </button>
+                  {hrxAiProfileMenuOpen && (
+                    <div className="hrx-ai-profile-menu" role="menu">
+                      <strong>{hrxAccountUser?.email || 'Local profile'}</strong>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHrxAiActiveSection('My Profile')
+                          setHrxAiProfileMenuOpen(false)
+                        }}
+                      >
+                        My Profile
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHrxAiActiveSection('Settings')
+                          setHrxAiProfileMenuOpen(false)
+                        }}
+                      >
+                        Settings
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !hrxAiDarkMode
+                          setHrxAiDarkMode(next)
+                          window.localStorage.setItem('hrx-ai-dark-mode', next ? 'on' : 'off')
+                          setHrxAiProfileMenuOpen(false)
+                        }}
+                      >
+                        Theme: {hrxAiDarkMode ? 'Dark' : 'Light'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHrxAiPlanModalOpen(true)
+                          setHrxAiProfileMenuOpen(false)
+                        }}
+                      >
+                        Upgrade plan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHrxAiPageTabId(null)
+                          setHelpPageTabId(activeTabId)
+                          setHrxAiProfileMenuOpen(false)
+                        }}
+                      >
+                        Help center
+                      </button>
+                      {hrxAccountUser ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await supabase?.auth.signOut()
+                            setHrxAccountUser(null)
+                            setHrxAiProfileMenuOpen(false)
+                          }}
+                        >
+                          Sign out
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void signInToHrishikeshWithGoogle()
+                            setHrxAiProfileMenuOpen(false)
+                          }}
+                        >
+                          Sign in
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </aside>
               <div className="hrx-ai-main">
-                <div className="hrx-ai-title-row">
-                  <span className="hrx-ai-orbit">H</span>
-                  <div>
-                    <span className="hrx-ai-eyebrow">YOUR ON-DEVICE ASSISTANT</span>
-                    <h1 id="hrx-ai-title">
-                      Hrishikesh <em>AI</em>
-                    </h1>
-                    <p>Private chat powered by a model running on this computer.</p>
-                  </div>
-                </div>
-                {!hrxAiModels.length && (
-                  <aside className="hrx-ai-connect-card">
-                    <div className="hrx-ai-connect-icon">⌁</div>
-                    <div>
-                      <strong>Connect your local AI engine</strong>
-                      <p>
-                        {hrxAiNotice ||
-                          'Hrishikesh AI needs Ollama and at least one model installed on this computer.'}
-                      </p>
-                      <small>
-                        After setup, return here and check the connection. Available local models
-                        will appear below.
-                      </small>
-                    </div>
-                    <button type="button" onClick={openHrxAi}>
-                      Check connection
-                    </button>
-                  </aside>
-                )}
-                {hrxAiModels.length > 0 && (
-                  <div className="hrx-ai-model-row">
-                    <label htmlFor="hrx-ai-model">LOCAL MODEL</label>
-                    <select
-                      id="hrx-ai-model"
-                      value={hrxAiModel}
-                      onChange={(event) => setHrxAiModel(event.target.value)}
+                {hrxAiActiveSection !== 'Chat' ? (
+                  <section className="hrx-ai-library-page">
+                    <button
+                      type="button"
+                      className="hrx-ai-section-back"
+                      onClick={() => openHrxAiSection('Chat')}
                     >
-                      {hrxAiModels.map((model) => (
-                        <option key={model} value={model}>
-                          {model}
-                        </option>
-                      ))}
-                    </select>
-                    <span>Runs on this computer</span>
-                  </div>
-                )}
-                <details className="hrx-ai-persona-settings">
-                  <summary>Persona & system prompt</summary>
-                  <textarea
-                    value={hrxAiSystemPrompt}
-                    onChange={(event) => {
-                      setHrxAiSystemPrompt(event.target.value)
-                      window.localStorage.setItem('hrx-ai-system-prompt', event.target.value)
-                    }}
-                    placeholder="Set optional instructions for this local assistant"
-                    rows={3}
-                  />
-                  <label className="hrx-ai-vision-setting">
-                    Vision model
-                    <input
-                      value={hrxAiVisionModel}
-                      onChange={(event) => {
-                        setHrxAiVisionModel(event.target.value)
-                        window.localStorage.setItem('hrx-ai-vision-model', event.target.value)
-                      }}
-                      placeholder="llama3.2-vision"
-                    />
-                  </label>
-                  <label className="hrx-ai-agent-setting">
-                    <input
-                      type="checkbox"
-                      checked={hrxAgentMode}
-                      onChange={(event) => {
-                        setHrxAgentMode(event.target.checked)
-                        window.localStorage.setItem(
-                          'hrx-agent-mode',
-                          event.target.checked ? 'on' : 'off'
-                        )
-                      }}
-                    />
-                    Agent mode · off by default
-                  </label>
-                  <p className="hrx-ai-agent-disclaimer">
-                    Only listed Hrishikesh actions are offered. Sensitive edits ask for
-                    confirmation. No shell/system commands are allowed.
-                  </p>
-                  <details className="hrx-ai-agent-log">
-                    <summary>Action log ({hrxAgentLog.length})</summary>
-                    {hrxAgentLog.map((entry) => (
-                      <p key={entry.id}>
-                        {entry.at} · {entry.label} · {entry.outcome}
-                      </p>
-                    ))}
-                  </details>
-                </details>
-                <div
-                  className="hrx-ai-chat"
-                  aria-live="polite"
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => {
-                    event.preventDefault()
-                    handleHrxAiAttachment(event.dataTransfer.files?.[0])
-                  }}
-                >
-                  {hrxAiMessages.length === 0 ? (
-                    <div className="hrx-ai-welcome">
-                      <span>✳</span>
-                      <h2>What should we work on?</h2>
-                      <p>Ask a question, plan an idea, or get help with your browser.</p>
-                      <div>
+                      ← Back to chat
+                    </button>
+                    <span>HRX WORKSPACE</span>
+                    <h1>{hrxAiActiveSection}</h1>
+                    {hrxAiActiveSection === 'Settings' ? (
+                      <div className="hrx-ai-section-card">
+                        <label>
+                          Assistant instructions
+                          <textarea
+                            rows={4}
+                            value={hrxAiSystemPrompt}
+                            onChange={(event) => {
+                              setHrxAiSystemPrompt(event.target.value)
+                              window.localStorage.setItem(
+                                'hrx-ai-system-prompt',
+                                event.target.value
+                              )
+                            }}
+                          />
+                        </label>
+                        <label>
+                          Vision model
+                          <input
+                            value={hrxAiVisionModel}
+                            onChange={(event) => {
+                              setHrxAiVisionModel(event.target.value)
+                              window.localStorage.setItem('hrx-ai-vision-model', event.target.value)
+                            }}
+                          />
+                        </label>
+                      </div>
+                    ) : hrxAiActiveSection === 'My Profile' ? (
+                      <div className="hrx-ai-section-card">
+                        <p>{hrxAccountUser?.user_metadata?.full_name || 'Local profile'}</p>
+                        <p>{hrxAccountUser?.email || 'Not signed in to a Hrishikesh account'}</p>
+                        <p>Current plan: {hrxAiPlan.toUpperCase()}</p>
+                        {!hrxAccountUser && (
+                          <button type="button" onClick={() => void signInToHrishikeshWithGoogle()}>
+                            Sign in with Google
+                          </button>
+                        )}
+                      </div>
+                    ) : hrxAiActiveSection === 'Connectors & Apps' ? (
+                      <div className="hrx-ai-section-card">
+                        <p>
+                          Open services here. Account data sync needs each provider’s OAuth and
+                          consent setup.
+                        </p>
                         {[
-                          'Explain a browser feature',
-                          'Help me plan a project',
-                          'Summarize an idea'
-                        ].map((prompt) => (
+                          'Google Drive|https://drive.google.com',
+                          'Gmail|https://mail.google.com',
+                          'GitHub|https://github.com',
+                          'YouTube|https://youtube.com'
+                        ].map((item) => {
+                          const [name, url] = item.split('|')
+                          return (
+                            <button
+                              type="button"
+                              key={name}
+                              onClick={() => void window.api.navigate(url)}
+                            >
+                              {name} ↗
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : hrxAiActiveSection === 'Library' ? (
+                      <div className="hrx-ai-section-card">
+                        {hrxAiConversations.map((chat) => (
+                          <button
+                            type="button"
+                            key={chat.id}
+                            onClick={() => {
+                              setActiveHrxAiConversationId(chat.id)
+                              setHrxAiMessages(chat.messages || [])
+                              openHrxAiSection('Chat')
+                            }}
+                          >
+                            {chat.title}
+                          </button>
+                        ))}
+                        {(hrxAiWorkspaceData.Library || []).map((item) => (
+                          <p key={item.id}>{item.text}</p>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="hrx-ai-section-card">
+                        <label>
+                          {hrxAiActiveSection === 'Scheduled Tasks'
+                            ? 'Task/reminder'
+                            : hrxAiActiveSection === 'My Assistants'
+                              ? 'Assistant instructions'
+                              : hrxAiActiveSection === 'Canvas & Artifacts'
+                                ? 'Canvas note'
+                                : 'Project name'}
+                          <textarea
+                            rows={3}
+                            value={hrxAiWorkspaceDraft}
+                            onChange={(event) => setHrxAiWorkspaceDraft(event.target.value)}
+                            placeholder="Write something to save…"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={!hrxAiWorkspaceDraft.trim()}
+                          onClick={() => {
+                            const bucket = hrxAiActiveSection
+                            const current = hrxAiWorkspaceData[bucket] || []
+                            updateHrxAiWorkspaceData({
+                              ...hrxAiWorkspaceData,
+                              [bucket]: [
+                                {
+                                  id: crypto.randomUUID(),
+                                  text: hrxAiWorkspaceDraft.trim(),
+                                  createdAt: Date.now()
+                                },
+                                ...current
+                              ]
+                            })
+                            if (bucket === 'My Assistants') {
+                              setHrxAiSystemPrompt(hrxAiWorkspaceDraft.trim())
+                              window.localStorage.setItem(
+                                'hrx-ai-system-prompt',
+                                hrxAiWorkspaceDraft.trim()
+                              )
+                            }
+                            setHrxAiWorkspaceDraft('')
+                          }}
+                        >
+                          Save item
+                        </button>
+                        {(hrxAiWorkspaceData[hrxAiActiveSection] || []).map((item) => (
+                          <article className="hrx-ai-saved-item" key={item.id}>
+                            <p>{item.text}</p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateHrxAiWorkspaceData({
+                                  ...hrxAiWorkspaceData,
+                                  [hrxAiActiveSection]: (
+                                    hrxAiWorkspaceData[hrxAiActiveSection] || []
+                                  ).filter((row) => row.id !== item.id)
+                                })
+                              }
+                            >
+                              Delete
+                            </button>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                ) : (
+                  <>
+                    <div className="hrx-ai-workspace-toolbar">
+                      <span>
+                        Workspace <b>›</b> New chat
+                      </span>
+                      {hrxAiTemporary && <strong>◌ TEMPORARY · NOT SAVED</strong>}
+                    </div>
+                    {hrxAiMessages.length === 0 && (
+                      <div className="hrx-ai-hero">
+                        <div className="hrx-ai-hero-orbit" aria-hidden="true">
+                          <i>H</i>
+                          <b>✦</b>
+                          <span />
+                        </div>
+                        <span className="hrx-ai-eyebrow">YOUR PERSONAL AI WORKSPACE</span>
+                        <h1 id="hrx-ai-title">
+                          {getHrxAiGreeting(hrxAiGreetingTime)}, <em>Hrishikesh</em>
+                        </h1>
+                        <p>Ask, create, learn or build. What are we working on today?</p>
+                        <div className="hrx-ai-hero-glow" aria-hidden="true" />
+                      </div>
+                    )}
+                    {!hrxAiModels.length && (
+                      <aside className="hrx-ai-connect-card">
+                        <div className="hrx-ai-connect-icon">⌁</div>
+                        <div>
+                          <strong>Connect your local AI engine</strong>
+                          <p>
+                            {hrxAiNotice ||
+                              'Hrishikesh AI needs Ollama and at least one model installed on this computer.'}
+                          </p>
+                          <small>
+                            After setup, return here and check the connection. Available local
+                            models will appear below.
+                          </small>
+                        </div>
+                        <button type="button" onClick={openHrxAi}>
+                          Check connection
+                        </button>
+                      </aside>
+                    )}
+                    <details className="hrx-ai-persona-settings">
+                      <summary>Persona & system prompt</summary>
+                      <textarea
+                        value={hrxAiSystemPrompt}
+                        onChange={(event) => {
+                          setHrxAiSystemPrompt(event.target.value)
+                          window.localStorage.setItem('hrx-ai-system-prompt', event.target.value)
+                        }}
+                        placeholder="Set optional instructions for this local assistant"
+                        rows={3}
+                      />
+                      <label className="hrx-ai-vision-setting">
+                        Vision model
+                        <input
+                          value={hrxAiVisionModel}
+                          onChange={(event) => {
+                            setHrxAiVisionModel(event.target.value)
+                            window.localStorage.setItem('hrx-ai-vision-model', event.target.value)
+                          }}
+                          placeholder="llama3.2-vision"
+                        />
+                      </label>
+                      <label className="hrx-ai-agent-setting">
+                        <input
+                          type="checkbox"
+                          checked={hrxAgentMode}
+                          onChange={(event) => {
+                            setHrxAgentMode(event.target.checked)
+                            window.localStorage.setItem(
+                              'hrx-agent-mode',
+                              event.target.checked ? 'on' : 'off'
+                            )
+                          }}
+                        />
+                        Agent mode · off by default
+                      </label>
+                      <p className="hrx-ai-agent-disclaimer">
+                        Only listed Hrishikesh actions are offered. Sensitive edits ask for
+                        confirmation. No shell/system commands are allowed.
+                      </p>
+                      <details className="hrx-ai-agent-log">
+                        <summary>Action log ({hrxAgentLog.length})</summary>
+                        {hrxAgentLog.map((entry) => (
+                          <p key={entry.id}>
+                            {entry.at} · {entry.label} · {entry.outcome}
+                          </p>
+                        ))}
+                      </details>
+                    </details>
+                    <div
+                      className="hrx-ai-chat"
+                      ref={hrxAiChatScrollRef}
+                      aria-live="polite"
+                      onScroll={(event) => {
+                        const node = event.currentTarget
+                        hrxAiAutoScrollRef.current =
+                          node.scrollHeight - node.scrollTop - node.clientHeight < 48
+                      }}
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={(event) => {
+                        event.preventDefault()
+                        handleHrxAiAttachment(event.dataTransfer.files?.[0])
+                      }}
+                    >
+                      {hrxAiMessages.length === 0 ? (
+                        <div className="hrx-ai-welcome">
+                          <div className="hrx-ai-message-orbit" aria-hidden="true">
+                            <span>H</span>
+                            <i>✦</i>
+                          </div>
+                          <h2>What are we building today?</h2>
+                          <p>Your private assistant, ready when your local model is connected.</p>
+                        </div>
+                      ) : (
+                        hrxAiMessages.map((message, index) => (
+                          <article
+                            className={`hrx-ai-message ${message.role}`}
+                            key={`${message.role}-${index}`}
+                          >
+                            <span>{message.role === 'user' ? 'YOU' : 'HRX AI'}</span>
+                            {message.role === 'assistant' ? (
+                              <>
+                                <HrxAiResponse content={message.content} />
+                                {hrxAgentMode && parseHrxAgentAction(message.content) && (
+                                  <button
+                                    className="hrx-ai-agent-run"
+                                    type="button"
+                                    onClick={() =>
+                                      void executeHrxAgentAction(
+                                        parseHrxAgentAction(message.content)
+                                      )
+                                    }
+                                  >
+                                    Review & run suggested action
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <p>{message.content}</p>
+                            )}
+                          </article>
+                        ))
+                      )}
+                      {hrxAiBusy && (
+                        <div className="hrx-ai-thinking">
+                          <i />
+                          <i />
+                          <i /> Hrishikesh AI is thinking…
+                        </div>
+                      )}
+                      {hrxAiSources.length > 0 && (
+                        <aside className="hrx-ai-sources">
+                          <strong>Sources</strong>
+                          {hrxAiSources.map((source) => (
+                            <a key={source.url} href={source.url} target="_blank" rel="noreferrer">
+                              {source.title} ↗
+                            </a>
+                          ))}
+                        </aside>
+                      )}
+                      {hrxAiResearchBusy && (
+                        <div className="hrx-ai-research-progress" role="status">
+                          ◉ {hrxAiResearchProgress}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (hrxAiBackendRequestRef.current)
+                                void window.api.cancelHrxAiBackendRequest(
+                                  hrxAiBackendRequestRef.current
+                                )
+                              hrxAiBackendRequestRef.current = null
+                              setHrxAiResearchBusy(false)
+                              setHrxAiBusy(false)
+                              setHrxAiResearchProgress('')
+                            }}
+                          >
+                            Stop research
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {hrxAiNotice && hrxAiModels.length > 0 && (
+                      <p className="hrx-ai-notice" role="status">
+                        {hrxAiNotice}
+                      </p>
+                    )}
+                    {hrxAiMessages.length === 0 && (
+                      <div className="hrx-ai-quick-prompts" aria-label="Suggested prompts">
+                        {[
+                          ['▤', 'Summarize my notes'],
+                          ['⌘', 'Debug my code'],
+                          ['✳', 'Quiz me for exams'],
+                          ['✉', 'Draft an email'],
+                          ['◷', 'Make a study plan']
+                        ].map(([icon, prompt]) => (
                           <button type="button" key={prompt} onClick={() => setHrxAiInput(prompt)}>
+                            <span>{icon}</span>
                             {prompt}
-                            <b>↗</b>
                           </button>
                         ))}
                       </div>
-                    </div>
-                  ) : (
-                    hrxAiMessages.map((message, index) => (
-                      <article
-                        className={`hrx-ai-message ${message.role}`}
-                        key={`${message.role}-${index}`}
+                    )}
+                    <form className="hrx-ai-composer" onSubmit={submitHrxAiMessage}>
+                      <textarea
+                        aria-label="Message Hrishikesh AI"
+                        value={hrxAiInput}
+                        onChange={(event) => setHrxAiInput(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' && !event.shiftKey) {
+                            event.preventDefault()
+                            event.currentTarget.form?.requestSubmit()
+                          }
+                        }}
+                        onPaste={(event) => {
+                          const imageFile = Array.from(event.clipboardData.files || []).find(
+                            (file) => file.type.startsWith('image/')
+                          )
+                          if (imageFile) {
+                            event.preventDefault()
+                            handleHrxAiAttachment(imageFile)
+                          }
+                        }}
+                        placeholder={
+                          hrxAiModels.length
+                            ? 'Message Hrishikesh AI…'
+                            : 'Connect local AI to start chatting'
+                        }
+                        disabled={!hrxAiModels.length || hrxAiBusy}
+                        rows={1}
+                        onInput={(event) => {
+                          const height = Math.min(event.currentTarget.scrollHeight, 144)
+                          event.currentTarget.style.height = `${height}px`
+                          const form = event.currentTarget.closest('form')
+                          if (form) form.style.height = `${Math.max(104, height + 76)}px`
+                        }}
+                      />
+                      <button
+                        className="hrx-ai-attach-button"
+                        type="button"
+                        title="Add files or photos"
+                        aria-label="Add files or photos"
+                        aria-expanded={hrxAiAttachMenuOpen}
+                        onClick={() => setHrxAiAttachMenuOpen((open) => !open)}
                       >
-                        <span>{message.role === 'user' ? 'YOU' : 'HRX AI'}</span>
-                        {message.role === 'assistant' ? (
-                          <>
-                            <HrxAiResponse content={message.content} />
-                            {hrxAgentMode && parseHrxAgentAction(message.content) && (
-                              <button
-                                className="hrx-ai-agent-run"
-                                type="button"
-                                onClick={() =>
-                                  void executeHrxAgentAction(parseHrxAgentAction(message.content))
-                                }
-                              >
-                                Review & run suggested action
-                              </button>
-                            )}
-                          </>
-                        ) : (
-                          <p>{message.content}</p>
-                        )}
-                      </article>
-                    ))
-                  )}
-                  {hrxAiBusy && (
-                    <div className="hrx-ai-thinking">
-                      <i />
-                      <i />
-                      <i /> Hrishikesh AI is thinking…
-                    </div>
-                  )}
-                </div>
-                {hrxAiNotice && hrxAiModels.length > 0 && (
-                  <p className="hrx-ai-notice" role="status">
-                    {hrxAiNotice}
-                  </p>
-                )}
-                <form className="hrx-ai-composer" onSubmit={submitHrxAiMessage}>
-                  <textarea
-                    aria-label="Message Hrishikesh AI"
-                    value={hrxAiInput}
-                    onChange={(event) => setHrxAiInput(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' && !event.shiftKey) {
-                        event.preventDefault()
-                        event.currentTarget.form?.requestSubmit()
-                      }
-                    }}
-                    onPaste={(event) => {
-                      const imageFile = Array.from(event.clipboardData.files || []).find((file) =>
-                        file.type.startsWith('image/')
-                      )
-                      if (imageFile) {
-                        event.preventDefault()
-                        handleHrxAiAttachment(imageFile)
-                      }
-                    }}
-                    placeholder={
-                      hrxAiModels.length
-                        ? 'Message Hrishikesh AI…'
-                        : 'Connect local AI to start chatting'
-                    }
-                    disabled={!hrxAiModels.length || hrxAiBusy}
-                    rows={2}
-                  />
-                  <label className="hrx-ai-attach-button">
-                    Attach image / text
-                    <input
-                      type="file"
-                      accept="image/*,.txt,.md,.js,.jsx,.ts,.tsx,.json,.css,.html,.py,.pdf"
-                      onChange={(event) => {
-                        handleHrxAiAttachment(event.target.files?.[0])
-                        event.target.value = ''
-                      }}
-                    />
-                  </label>
-                  {hrxAiPendingImage && (
-                    <span className="hrx-ai-attachment-preview">
-                      <img src={hrxAiPendingImage.preview} alt="Image to analyze" />
-                      {hrxAiPendingImage.name}
-                      <button type="button" onClick={() => setHrxAiPendingImage(null)}>
-                        Remove
+                        ＋
                       </button>
-                    </span>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={
-                      !hrxAiModels.length ||
-                      (!hrxAiInput.trim() && !hrxAiAttachmentText && !hrxAiPendingImage) ||
-                      hrxAiBusy
-                    }
-                    aria-label="Send message"
-                  >
-                    ↑
-                  </button>
-                  {hrxAiBusy && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (hrxAiStreamRequestRef.current)
-                          void window.api.cancelHrxAi(hrxAiStreamRequestRef.current)
-                      }}
-                    >
-                      Stop
-                    </button>
-                  )}
-                  <small>Chats save on this device and go only to your local model.</small>
-                </form>
+                      <input
+                        ref={hrxAiFileInputRef}
+                        className="hrx-ai-hidden-file"
+                        type="file"
+                        accept="image/*,.txt,.md,.js,.jsx,.ts,.tsx,.json,.css,.html,.py,.pdf"
+                        onChange={(event) => {
+                          handleHrxAiAttachment(event.target.files?.[0])
+                          event.target.value = ''
+                          setHrxAiAttachMenuOpen(false)
+                        }}
+                      />
+                      <input
+                        ref={hrxAiPhotoInputRef}
+                        className="hrx-ai-hidden-file"
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(event) => {
+                          handleHrxAiAttachment(event.target.files?.[0])
+                          event.target.value = ''
+                          setHrxAiAttachMenuOpen(false)
+                        }}
+                      />
+                      {hrxAiAttachMenuOpen && (
+                        <div className="hrx-ai-attach-menu" role="menu" ref={hrxAiAttachMenuRef}>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHrxAiAttachMenuOpen(false)
+                              hrxAiFileInputRef.current?.click()
+                            }}
+                          >
+                            <span>▤</span>
+                            <b>Upload file</b>
+                            <small>PDF, text or code</small>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHrxAiAttachMenuOpen(false)
+                              hrxAiPhotoInputRef.current?.click()
+                            }}
+                          >
+                            <span>▧</span>
+                            <b>Upload photo</b>
+                            <small>Image for vision model</small>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              if (!navigator.mediaDevices?.getUserMedia) {
+                                setHrxAiNotice(
+                                  'Camera access is not available in this environment.'
+                                )
+                              } else {
+                                setHrxAiCameraOpen(true)
+                              }
+                              setHrxAiAttachMenuOpen(false)
+                            }}
+                          >
+                            <span>◎</span>
+                            <b>Use camera</b>
+                            <small>Capture with device camera</small>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              openHrxAiSection('Connectors & Apps')
+                              setHrxAiAttachMenuOpen(false)
+                            }}
+                          >
+                            <span>⌘</span>
+                            <b>Connect apps</b>
+                            <small>Open services</small>
+                          </button>
+                        </div>
+                      )}
+                      {hrxAiPendingImage && (
+                        <span className="hrx-ai-attachment-preview">
+                          <img src={hrxAiPendingImage.preview} alt="Image to analyze" />
+                          {hrxAiPendingImage.name}
+                          <button type="button" onClick={() => setHrxAiPendingImage(null)}>
+                            Remove
+                          </button>
+                        </span>
+                      )}
+                      {hrxAiAttachmentName && (
+                        <span className="hrx-ai-file-preview">
+                          ▤ {hrxAiAttachmentName}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHrxAiAttachmentText('')
+                              setHrxAiAttachmentName('')
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </span>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={
+                          !hrxAiModels.length ||
+                          (!hrxAiInput.trim() && !hrxAiAttachmentText && !hrxAiPendingImage) ||
+                          hrxAiBusy
+                        }
+                        aria-label="Send message"
+                      >
+                        ↑
+                      </button>
+                      {hrxAiBusy && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (hrxAiBackendRequestRef.current)
+                              void window.api.cancelHrxAiBackendRequest(
+                                hrxAiBackendRequestRef.current
+                              )
+                            if (hrxAiStreamRequestRef.current)
+                              void window.api.cancelHrxAi(hrxAiStreamRequestRef.current)
+                          }}
+                        >
+                          Stop
+                        </button>
+                      )}
+                      <div className="hrx-ai-composer-tools">
+                        <span className="hrx-ai-composer-local">
+                          <i /> Private · Local model
+                        </span>
+                        <button
+                          type="button"
+                          className={hrxAiWebSearch ? 'active' : ''}
+                          aria-pressed={hrxAiWebSearch}
+                          onClick={() => {
+                            setHrxAiWebSearch((active) => !active)
+                            setHrxAiToolNotice(
+                              'Web search requires a signed-in account, Go/Pro plan and TAVILY_API_KEY on the backend.'
+                            )
+                          }}
+                        >
+                          ◎ Web search <small>{hrxAiWebSearch ? 'On' : 'Off'}</small>
+                        </button>
+                        <button
+                          type="button"
+                          className={hrxAiThinkLonger ? 'active' : ''}
+                          aria-pressed={hrxAiThinkLonger}
+                          onClick={() => setHrxAiThinkLonger((active) => !active)}
+                        >
+                          ◷ Think longer <small>{hrxAiThinkLonger ? 'On' : 'Off'}</small>
+                        </button>
+                        <button
+                          type="button"
+                          className={hrxAiDeepResearch ? 'active' : ''}
+                          aria-pressed={hrxAiDeepResearch}
+                          onClick={() => setHrxAiDeepResearch((active) => !active)}
+                        >
+                          ⌕ Deep research <small>{hrxAiDeepResearch ? 'On' : 'Off'}</small>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const Speech =
+                              window.SpeechRecognition || window.webkitSpeechRecognition
+                            if (!Speech) {
+                              setHrxAiToolNotice(
+                                'Speech recognition is not supported in this Electron build.'
+                              )
+                              return
+                            }
+                            const recognition = new Speech()
+                            recognition.lang = navigator.language || 'en-US'
+                            recognition.onresult = (event) =>
+                              setHrxAiInput(
+                                (current) => `${current}${event.results[0][0].transcript}`
+                              )
+                            recognition.onerror = () =>
+                              setHrxAiToolNotice(
+                                'Microphone permission or speech recognition failed.'
+                              )
+                            recognition.start()
+                          }}
+                        >
+                          ♬ Mic
+                        </button>
+                        <button
+                          className="hrx-ai-live-voice"
+                          type="button"
+                          onClick={() =>
+                            setHrxAiToolNotice(
+                              'Live voice conversation requires a streaming voice model service; none is configured.'
+                            )
+                          }
+                        >
+                          ● Live voice <small>Soon</small>
+                        </button>
+                        <small>Enter to send · Shift + Enter for a new line</small>
+                      </div>
+                    </form>
+                    {hrxAiToolNotice && (
+                      <div className="hrx-ai-tool-notice" role="status">
+                        <span>ⓘ</span>
+                        {hrxAiToolNotice}
+                        <button
+                          type="button"
+                          aria-label="Dismiss"
+                          onClick={() => setHrxAiToolNotice('')}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    )}
+                    <section className="hrx-ai-tools-section" aria-labelledby="hrx-ai-tools-title">
+                      <header>
+                        <div>
+                          <span>HRX CREATIVE SUITE</span>
+                          <h2 id="hrx-ai-tools-title">Everything in one place</h2>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setHrxAiToolNotice('More Hrishikesh AI tools are coming soon.')
+                          }
+                        >
+                          Explore tools <b>↗</b>
+                        </button>
+                      </header>
+                      <div className="hrx-ai-tool-grid">
+                        {[
+                          ['✳', 'Image Studio', 'Create and edit pictures from text', 'Soon'],
+                          ['▶', 'Video Maker', 'Turn ideas into short clips', 'Soon'],
+                          ['◉', 'Live Mode', 'Talk while sharing camera or screen', 'Soon'],
+                          ['⌘', 'Code Lab', 'Write, run and fix code', 'Local'],
+                          ['▤', 'Study Mode', 'Step-by-step lessons and quizzes', 'Soon'],
+                          ['▧', 'Files & Data', 'Read PDFs and chart spreadsheets', 'Soon'],
+                          ['↗', 'Agent Mode', 'Handles multi-step web tasks for you', 'Soon'],
+                          ['◇', 'Memory & Skills', 'Remembers preferences and routines', 'Soon']
+                        ].map(([icon, title, description, status], index) => (
+                          <button
+                            className={`hrx-ai-tool-card art-${index + 1}`}
+                            type="button"
+                            key={title}
+                            title={
+                              status === 'Local'
+                                ? 'Uses the configured local AI model'
+                                : `${title} is coming soon`
+                            }
+                            onClick={() => {
+                              if (title === 'Code Lab')
+                                setHrxAiInput(
+                                  'Help me write and debug code. Include the code or error here: '
+                                )
+                              else if (title === 'Study Mode')
+                                setHrxAiInput('Teach me this topic step by step, then quiz me: ')
+                              else if (title === 'Image Studio') hrxAiPhotoInputRef.current?.click()
+                              else if (title === 'Files & Data') hrxAiFileInputRef.current?.click()
+                              else if (title === 'Agent Mode') {
+                                setHrxAgentMode((active) => {
+                                  window.localStorage.setItem(
+                                    'hrx-agent-mode',
+                                    active ? 'off' : 'on'
+                                  )
+                                  return !active
+                                })
+                                setHrxAiToolNotice(
+                                  `Agent mode ${hrxAgentMode ? 'disabled' : 'enabled'}; proposed actions still require your review.`
+                                )
+                              } else if (title === 'Memory & Skills') openHrxAiSection('Settings')
+                              else
+                                setHrxAiToolNotice(
+                                  `${title} needs a configured media-generation or realtime voice service; none is configured.`
+                                )
+                            }}
+                          >
+                            <span className="hrx-ai-tool-art" aria-hidden="true">
+                              <i>{icon}</i>
+                              <b />
+                            </span>
+                            <span className="hrx-ai-tool-copy">
+                              <strong>{title}</strong>
+                              <small>{description}</small>
+                            </span>
+                            <span
+                              className={`hrx-ai-tool-status${status === 'Local' ? ' local' : ''}`}
+                            >
+                              {status === 'Local' ? 'LOCAL' : 'SOON'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                    <footer className="hrx-ai-disclaimer">
+                      Hrishikesh AI can make mistakes. Check important information.
+                    </footer>
+                  </>
+                )}
               </div>
             </div>
+            {hrxAiPlanModalOpen && (
+              <div
+                className="hrx-ai-plan-backdrop"
+                role="presentation"
+                onClick={(event) => {
+                  if (event.target === event.currentTarget) setHrxAiPlanModalOpen(false)
+                }}
+              >
+                <section
+                  className="hrx-ai-plan-modal"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="hrx-plan-title"
+                >
+                  <header>
+                    <div>
+                      <span>HRX MEMBERSHIP</span>
+                      <h2 id="hrx-plan-title">Choose your plan</h2>
+                    </div>
+                    <button type="button" onClick={() => setHrxAiPlanModalOpen(false)}>
+                      ×
+                    </button>
+                  </header>
+                  <div className="hrx-ai-plan-grid">
+                    {[
+                      ['free', 'Free', '₹0', 'Basic local chat · 25 hosted AI requests/day'],
+                      [
+                        'go',
+                        'Go',
+                        '₹199 one-time',
+                        '250 hosted requests/day · Web search · Think longer'
+                      ],
+                      ['pro', 'Pro', '₹499 one-time', '1,000 hosted requests/day · Deep Research']
+                    ].map(([id, name, price, detail]) => (
+                      <article key={id} className={hrxAiPlan === id ? 'selected' : ''}>
+                        <strong>{name}</strong>
+                        <b>{price}</b>
+                        <p>{detail}</p>
+                        {hrxAiPlan === id ? (
+                          <small>Current plan</small>
+                        ) : id === 'free' ? (
+                          <small>Available</small>
+                        ) : (
+                          <button type="button" onClick={() => void startHrxAiUpgrade(id)}>
+                            Upgrade with Razorpay
+                          </button>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                  <p className="hrx-ai-plan-note">
+                    Paid plans are one-time test checkouts here, not recurring subscriptions.
+                    Checkout needs Razorpay test keys. Hosted quotas need the Supabase SQL schema
+                    applied.
+                  </p>
+                </section>
+              </div>
+            )}
+            {hrxAiCameraOpen && (
+              <div
+                className="hrx-ai-camera-backdrop"
+                role="presentation"
+                onClick={(event) => {
+                  if (event.target === event.currentTarget) setHrxAiCameraOpen(false)
+                }}
+              >
+                <section
+                  className="hrx-ai-camera-dialog"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="hrx-ai-camera-title"
+                >
+                  <header>
+                    <h2 id="hrx-ai-camera-title">Use camera</h2>
+                    <button
+                      type="button"
+                      aria-label="Close camera"
+                      onClick={() => setHrxAiCameraOpen(false)}
+                    >
+                      ×
+                    </button>
+                  </header>
+                  <video ref={hrxAiCameraVideoRef} autoPlay playsInline muted />
+                  <p>
+                    Camera stays on this device. Capture a frame to attach it to your local AI chat.
+                  </p>
+                  <button
+                    className="hrx-ai-camera-capture"
+                    type="button"
+                    onClick={captureHrxAiCameraFrame}
+                  >
+                    Capture photo
+                  </button>
+                </section>
+              </div>
+            )}
           </section>
         )}
         {capturePanelOpen && (

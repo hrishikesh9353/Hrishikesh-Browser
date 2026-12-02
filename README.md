@@ -4,7 +4,7 @@ Hrishikesh is a Windows-first desktop browser built with Electron, React, and Vi
 
 ## Run locally
 
-Install [Node.js](https://nodejs.org/) and then run:
+Install [Node.js 22 or newer](https://nodejs.org/) and then run:
 
 ```powershell
 npm install
@@ -58,6 +58,14 @@ The optional AI Agent mode is off by default. When enabled, the AI can propose o
 The Electron main process is the local backend for the desktop app. It keeps browser preferences, shortcuts, bookmarks, and HRX AI conversation history in Electron's per-user data folder. AI chat history is limited to the latest 200 messages; incognito windows do not read or save that history. Passwords use Electron's operating-system encryption when it is available, and browser site data uses a persistent Chromium profile.
 
 The hosted API is deployed at `https://hrishikesh-api.onrender.com` and its health check reports the database configured. The desktop app's local preferences and HRX AI conversations are not yet synced through that API, and hosted AI is not configured.
+
+## Cloudflare beta deployment
+
+The web build currently serves the standalone web edition; it does not provide the Electron multi-tab browser engine or native Windows controls. Build it from the repository root with `npm ci --ignore-scripts && npm run build`, then set Cloudflare Pages' output directory to `out/renderer`. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as Pages build variables. The root `.env.example` lists the public build-time variable names; never put a Supabase secret key in a `VITE_` variable.
+
+The Worker API is in `backend/worker`. From that directory run `npm install`, copy the required local variable names from `.dev.vars.example` into an ignored `.dev.vars` file, then run `npm run dev`. Deployment uses `npx wrangler login` and `npm run deploy`. Add Supabase URL, publishable key, and secret key using Wrangler secrets; set the exact Pages origin in `ALLOWED_ORIGINS` before enabling browser requests. Optional model, search, Razorpay, and support-admin settings are also server-only. Do not commit `.dev.vars`; it is ignored by Git.
+
+The Worker exposes `/health` and authenticated API routes under `/api/*`. A local Worker smoke check is `GET /health`, unauthenticated `GET /api/profile` (expected 401 when Supabase is configured), and a request from a non-allowed origin (expected 403). Set the Supabase Site URL and redirect allowlist to the Pages origin after Pages is deployed. The local `.dev.vars` file is only for local development; production values belong in the Cloudflare dashboard or `wrangler secret put`.
 
 For the Node backend, copy `backend/.env.example` to `backend/.env.local` and fill it locally. `.env.local` and other environment files are ignored by Git and excluded from the Windows package. On Render, set those values in the service's Environment dashboard; never put the Supabase secret key in source or a committed `.env` file. Authenticated API endpoints verify the Supabase bearer token before accessing account data or hosted AI.
 

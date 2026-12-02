@@ -26,6 +26,7 @@ const googleAccountSessions = new WeakSet()
 const googleAccountTimers = new WeakMap()
 const extensionRestorePromises = new WeakMap()
 const hrxAiRequests = new Map()
+const hrxAiBackendRequests = new Map()
 let hrxAiConversationWrite = Promise.resolve()
 let nextTabId = 1
 let previousCpuSample = null
@@ -1384,7 +1385,8 @@ app.whenReady().then(() => {
   ipcMain.handle('browser:hrx-ai-chat', async (event, value) => {
     const mainWindow = getTrustedMainWindow(event)
     if (!mainWindow) return { ok: false, reason: 'Request not allowed.' }
-    const persistConversation = !browserWindows.get(mainWindow)?.incognito
+    const persistConversation =
+      !browserWindows.get(mainWindow)?.incognito && value?.temporary !== true
     const model = typeof value?.model === 'string' ? value.model.slice(0, 80) : ''
     const messages = Array.isArray(value?.messages)
       ? value.messages.slice(-20).flatMap((item) => {
@@ -1428,7 +1430,12 @@ app.whenReady().then(() => {
       const response = await fetch('http://127.0.0.1:11434/api/chat', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model, messages: requestMessages, stream: true }),
+        body: JSON.stringify({
+          model,
+          messages: requestMessages,
+          stream: true,
+          ...(value?.thinkLonger ? { think: 'high' } : {})
+        }),
         signal: controller.signal
       })
       if (!response.ok)
@@ -1477,6 +1484,64 @@ app.whenReady().then(() => {
     } finally {
       hrxAiRequests.delete(requestKey)
     }
+  })
+
+  ipcMain.handle('browser:hrx-ai-backend-request', async (event, value) => {
+    if (!getTrustedMainWindow(event)) return { ok: false, error: 'Request not allowed.' }
+    const routes = new Set([
+      '/api/search',
+      '/api/ai/deep-research',
+      '/api/ai/conversations',
+      '/api/plan',
+      '/api/plan/order',
+      '/api/plan/verify'
+    ])
+    if (
+      !routes.has(value?.route) ||
+      typeof value?.token !== 'string' ||
+      value.token.length > 10000
+    ) {
+      return { ok: false, error: 'Invalid account service request.' }
+    }
+    const baseUrl = process.env.HRX_API_URL || 'https://hrishikesh-api.onrender.com'
+    const requestId =
+      typeof value.requestId === 'string'
+        ? `${event.sender.id}:${value.requestId.slice(0, 80)}`
+        : ''
+    const controller = new AbortController()
+    if (requestId) hrxAiBackendRequests.set(requestId, controller)
+    try {
+      const response = await fetch(`${baseUrl}${value.route}`, {
+        method:
+          value.route === '/api/plan' || (value.route === '/api/ai/conversations' && !value.body)
+            ? 'GET'
+            : value.route === '/api/ai/conversations'
+              ? 'PUT'
+              : 'POST',
+        headers: { authorization: `Bearer ${value.token}`, 'content-type': 'application/json' },
+        ...(!value.body || (value.route === '/api/ai/conversations' && !value.body)
+          ? {}
+          : { body: JSON.stringify(value.body) }),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120000)])
+      })
+      return {
+        ok: response.ok,
+        status: response.status,
+        ...(await response.json().catch(() => ({})))
+      }
+    } catch {
+      return { ok: false, status: 0, error: 'Could not reach the Hrishikesh account service.' }
+    } finally {
+      if (requestId) hrxAiBackendRequests.delete(requestId)
+    }
+  })
+
+  ipcMain.handle('browser:hrx-ai-backend-cancel', (event, requestId) => {
+    const key = `${event.sender.id}:${typeof requestId === 'string' ? requestId.slice(0, 80) : ''}`
+    const controller = hrxAiBackendRequests.get(key)
+    if (!getTrustedMainWindow(event) || !controller) return false
+    controller.abort()
+    return true
   })
 
   ipcMain.handle('browser:hrx-ai-cancel', (event, requestId) => {

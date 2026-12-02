@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -35,6 +36,11 @@ const allowedOrigins = new Set(
 )
 const limits = new Map()
 const maxBodyBytes = 1024 * 1024
+const planLimits = {
+  free: Number(process.env.HRX_FREE_DAILY_LIMIT) || 25,
+  go: Number(process.env.HRX_GO_DAILY_LIMIT) || 250,
+  pro: Number(process.env.HRX_PRO_DAILY_LIMIT) || 1000
+}
 
 function send(response, status, payload) {
   response.writeHead(status, {
@@ -135,6 +141,116 @@ function requireAiConfiguration() {
   }
 }
 
+async function getPlan(userId) {
+  const query = new URLSearchParams({ user_id: `eq.${userId}`, select: 'plan' })
+  const rows = await supabaseRequest(`/rest/v1/hrx_user_plans?${query}`)
+  const plan = rows?.[0]?.plan
+  return ['go', 'pro'].includes(plan) ? plan : 'free'
+}
+
+async function consumeAiUsage(userId, plan, feature = 'chat') {
+  const limit = planLimits[plan] || planLimits.free
+  const result = await supabaseRequest('/rest/v1/rpc/consume_hrx_ai_usage', {
+    method: 'POST',
+    body: JSON.stringify({ p_user_id: userId, p_daily_limit: limit, p_feature: feature })
+  })
+  if (result !== true) {
+    const error = new Error(`Daily ${feature} limit reached for the ${plan} plan.`)
+    error.status = 429
+    throw error
+  }
+}
+
+async function tavilySearch(query, options = {}) {
+  if (!process.env.TAVILY_API_KEY) {
+    const error = new Error(
+      'Web search is not configured. Add TAVILY_API_KEY to the backend environment.'
+    )
+    error.status = 503
+    throw error
+  }
+  const response = await fetch('https://api.tavily.com/search', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      api_key: process.env.TAVILY_API_KEY,
+      query,
+      search_depth: options.depth || 'basic',
+      max_results: options.maxResults || 5,
+      include_answer: false,
+      include_raw_content: false
+    }),
+    signal: options.signal
+      ? AbortSignal.any([options.signal, AbortSignal.timeout(30_000)])
+      : AbortSignal.timeout(30_000)
+  })
+  if (!response.ok) throw new Error(`Search provider returned ${response.status}.`)
+  const data = await response.json()
+  return (Array.isArray(data.results) ? data.results : [])
+    .map((result) => ({
+      title: String(result.title || '').slice(0, 300),
+      url: String(result.url || '').slice(0, 2048),
+      content: String(result.content || '').slice(0, 4000),
+      score: Number(result.score) || 0,
+      publishedDate: result.published_date || null
+    }))
+    .filter((result) => result.title && /^https:\/\//i.test(result.url))
+}
+
+function razorpayConfigured() {
+  return Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)
+}
+
+async function createRazorpayOrder({ userId, plan }) {
+  const prices = { go: 19900, pro: 49900 }
+  const amount = prices[plan]
+  if (!amount) throw Object.assign(new Error('Choose the Go or Pro plan.'), { status: 400 })
+  if (!razorpayConfigured()) {
+    throw Object.assign(
+      new Error(
+        'Razorpay is not configured. Add test-mode key ID and secret to the backend environment.'
+      ),
+      { status: 503 }
+    )
+  }
+  const credentials = Buffer.from(
+    `${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`
+  ).toString('base64')
+  const response = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: { authorization: `Basic ${credentials}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      amount,
+      currency: 'INR',
+      receipt: `hrx_${userId.slice(0, 8)}_${Date.now()}`,
+      notes: { user_id: userId, plan }
+    }),
+    signal: AbortSignal.timeout(20_000)
+  })
+  const order = await response.json().catch(() => ({}))
+  if (!response.ok || !order.id) throw new Error('Razorpay could not create the test order.')
+  return {
+    id: order.id,
+    amount: order.amount,
+    currency: order.currency,
+    keyId: process.env.RAZORPAY_KEY_ID
+  }
+}
+
+function verifyRazorpaySignature(orderId, paymentId, signature) {
+  if (!razorpayConfigured()) return false
+  const expected = createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+    .update(`${orderId}|${paymentId}`)
+    .digest()
+  let supplied
+  try {
+    supplied = Buffer.from(signature, 'hex')
+  } catch {
+    return false
+  }
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected)
+}
+
 async function handle(request, response) {
   cors(request, response)
   if (request.method === 'OPTIONS') {
@@ -200,11 +316,190 @@ async function handle(request, response) {
       return
     }
 
+    if (url.pathname === '/api/plan' && request.method === 'GET') {
+      let plan = 'free'
+      let schemaReady = true
+      try {
+        plan = await getPlan(user.id)
+      } catch {
+        schemaReady = false
+      }
+      send(response, 200, {
+        plan,
+        limits: planLimits,
+        razorpayConfigured: razorpayConfigured(),
+        schemaReady
+      })
+      return
+    }
+
+    if (url.pathname === '/api/ai/conversations' && request.method === 'GET') {
+      const rows = await supabaseRequest(
+        `/rest/v1/hrx_ai_conversations?${new URLSearchParams({ user_id: `eq.${user.id}`, select: 'conversation', order: 'updated_at.desc', limit: '100' })}`
+      )
+      send(response, 200, { conversations: rows.map((row) => row.conversation) })
+      return
+    }
+    if (url.pathname === '/api/ai/conversations' && request.method === 'PUT') {
+      const body = await readBody(request)
+      const conversations = Array.isArray(body.conversations)
+        ? body.conversations.slice(0, 100)
+        : []
+      const safe = conversations
+        .filter(
+          (item) =>
+            typeof item?.id === 'string' &&
+            Array.isArray(item.messages) &&
+            item.messages.length <= 200
+        )
+        .map((item) => ({ ...item, id: item.id.slice(0, 80) }))
+      await supabaseRequest('/rest/v1/rpc/replace_hrx_ai_conversations', {
+        method: 'POST',
+        body: JSON.stringify({ p_user_id: user.id, p_conversations: safe })
+      })
+      send(response, 200, { ok: true, saved: safe.length })
+      return
+    }
+
+    if (url.pathname === '/api/plan/order' && request.method === 'POST') {
+      const body = await readBody(request)
+      const order = await createRazorpayOrder({ userId: user.id, plan: body.plan })
+      send(response, 201, order)
+      return
+    }
+
+    if (url.pathname === '/api/plan/verify' && request.method === 'POST') {
+      const body = await readBody(request)
+      const { orderId, paymentId, signature, plan } = body
+      if (
+        !['go', 'pro'].includes(plan) ||
+        !/^order_[\w]+$/.test(orderId || '') ||
+        !/^pay_[\w]+$/.test(paymentId || '') ||
+        !verifyRazorpaySignature(orderId, paymentId, signature || '')
+      ) {
+        send(response, 400, { error: 'Payment verification failed. The plan was not changed.' })
+        return
+      }
+      const paymentResponse = await fetch(
+        `https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`,
+        {
+          headers: {
+            authorization: `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`
+          },
+          signal: AbortSignal.timeout(15000)
+        }
+      )
+      const order = await paymentResponse.json().catch(() => ({}))
+      if (
+        !paymentResponse.ok ||
+        order.notes?.user_id !== user.id ||
+        order.notes?.plan !== plan ||
+        order.status !== 'paid'
+      ) {
+        send(response, 400, { error: 'Payment is not confirmed for this account.' })
+        return
+      }
+      await supabaseRequest('/rest/v1/hrx_user_plans?on_conflict=user_id', {
+        method: 'POST',
+        headers: { prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({ user_id: user.id, plan, updated_at: new Date().toISOString() })
+      })
+      send(response, 200, { ok: true, plan })
+      return
+    }
+
+    if (url.pathname === '/api/search' && request.method === 'POST') {
+      const controller = new AbortController()
+      response.on('close', () => {
+        if (!response.writableEnded) controller.abort()
+      })
+      const body = await readBody(request)
+      const query = typeof body.query === 'string' ? body.query.trim().slice(0, 500) : ''
+      if (!query) {
+        send(response, 400, { error: 'Enter a search query.' })
+        return
+      }
+      const plan = await getPlan(user.id)
+      if (plan === 'free') {
+        send(response, 403, { error: 'Web search is available on Go and Pro plans.' })
+        return
+      }
+      await consumeAiUsage(user.id, plan, 'search')
+      send(response, 200, {
+        results: await tavilySearch(query, { maxResults: 5, signal: controller.signal })
+      })
+      return
+    }
+
+    if (url.pathname === '/api/ai/deep-research' && request.method === 'POST') {
+      const controller = new AbortController()
+      response.on('close', () => {
+        if (!response.writableEnded) controller.abort()
+      })
+      const body = await readBody(request)
+      const query = typeof body.query === 'string' ? body.query.trim().slice(0, 500) : ''
+      if (!query) {
+        send(response, 400, { error: 'Enter a research question.' })
+        return
+      }
+      const plan = await getPlan(user.id)
+      if (plan !== 'pro') {
+        send(response, 403, { error: 'Deep research is available on the Pro plan.' })
+        return
+      }
+      await consumeAiUsage(user.id, plan, 'research')
+      const queries = [query, `${query} latest evidence`, `${query} risks and alternatives`]
+      const batches = await Promise.all(
+        queries.map((item) =>
+          tavilySearch(item, { depth: 'advanced', maxResults: 5, signal: controller.signal })
+        )
+      )
+      const sources = [...new Map(batches.flat().map((item) => [item.url, item])).values()].slice(
+        0,
+        12
+      )
+      let report = ''
+      if (process.env.HRX_AI_URL && sources.length) {
+        const sourceText = sources
+          .map((item) => `${item.title}\n${item.url}\n${item.content}`)
+          .join('\n\n')
+        const modelResponse = await fetch(process.env.HRX_AI_URL, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(process.env.HRX_AI_API_KEY
+              ? { authorization: `Bearer ${process.env.HRX_AI_API_KEY}` }
+              : {})
+          },
+          body: JSON.stringify({
+            model: process.env.HRX_AI_MODEL || 'hrx-default',
+            stream: false,
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'Write a structured research report. Separate findings, caveats, and open questions. Cite sources using their URLs. Do not invent facts.'
+              },
+              { role: 'user', content: `Question: ${query}\n\nResearch material:\n${sourceText}` }
+            ]
+          }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120000)])
+        })
+        const data = await modelResponse.json().catch(() => ({}))
+        if (modelResponse.ok)
+          report = data.choices?.[0]?.message?.content || data.message?.content || ''
+      }
+      send(response, 200, { report, sources, searchesCompleted: queries.length })
+      return
+    }
+
     if (url.pathname === '/api/ai/chat' && request.method === 'POST') {
       if (!allowRequests(user.id, 'chat', 10)) {
         send(response, 429, { error: 'Too many messages. Please wait a minute and try again.' })
         return
       }
+      const plan = await getPlan(user.id)
+      await consumeAiUsage(user.id, plan, 'chat')
       requireAiConfiguration()
       const body = await readBody(request)
       const messages = Array.isArray(body.messages)

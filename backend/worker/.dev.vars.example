@@ -1,0 +1,12 @@
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_PUBLISHABLE_KEY=your-publishable-key
+SUPABASE_SECRET_KEY=your-server-only-secret
+ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+# Optional integrations:
+# HRX_AI_URL=https://your-model.example/v1/chat/completions
+# HRX_AI_API_KEY=your-model-key
+# HRX_AI_MODEL=your-model
+# TAVILY_API_KEY=your-search-key
+# RAZORPAY_KEY_ID=your-test-key-id
+# RAZORPAY_KEY_SECRET=your-test-key-secret
+# SUPPORT_ADMIN_EMAILS=you@example.com

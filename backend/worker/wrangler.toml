@@ -1,0 +1,17 @@
+name = "hrishikesh-api"
+main = "src/index.js"
+compatibility_date = "2026-12-02"
+workers_dev = true
+
+[assets]
+directory = "../../out/renderer"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[vars]
+HRX_FREE_DAILY_LIMIT = "25"
+HRX_GO_DAILY_LIMIT = "250"
+HRX_PRO_DAILY_LIMIT = "1000"
+
+# Set PAGES_ORIGIN to the exact deployed Pages origin before deployment.
+# Store credentials with `wrangler secret put`; never place them in this file.

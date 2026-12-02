@@ -27,6 +27,10 @@ const api = {
   getHrxAiHistory: () => ipcRenderer.invoke('browser:hrx-ai-history'),
   askHrxAi: (messages, model, options = {}) =>
     ipcRenderer.invoke('browser:hrx-ai-chat', { messages, model, ...options }),
+  hrxAiBackendRequest: (route, token, body, requestId) =>
+    ipcRenderer.invoke('browser:hrx-ai-backend-request', { route, token, body, requestId }),
+  cancelHrxAiBackendRequest: (requestId) =>
+    ipcRenderer.invoke('browser:hrx-ai-backend-cancel', requestId),
   cancelHrxAi: (requestId) => ipcRenderer.invoke('browser:hrx-ai-cancel', requestId),
   onHrxAiStream: (callback) => {
     const listener = (_event, payload) => callback(payload)
