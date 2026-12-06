@@ -131,7 +131,7 @@ function StandaloneHome() {
       name || (target.includes('/search?') ? query.trim() : new URL(target).hostname),
       target
     )
-    window.open(target, '_blank', 'noopener,noreferrer')
+    window.location.assign(target)
     setSuggestionsOpen(false)
   }
 
