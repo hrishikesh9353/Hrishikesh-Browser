@@ -1,6 +1,6 @@
 {
   "name": "hrishikesh-browser",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Hrishikesh Gaming Browser",
   "main": "./out/main/index.js",
   "engines": {
