@@ -11,7 +11,7 @@
     "format": "prettier --write .",
     "lint": "eslint src backend scripts electron.vite.config.mjs electron.vite.config.cjs eslint.config.mjs",
     "start": "electron-vite preview --config electron.vite.config.cjs",
-    "dev": "electron-vite dev --config electron.vite.config.cjs",
+    "dev": "node scripts/dev.mjs",
     "build": "electron-vite build --config electron.vite.config.cjs",
     "postinstall": "install-electron && electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
