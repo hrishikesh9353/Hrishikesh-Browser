@@ -1,0 +1,26 @@
+{
+  "id": "./",
+  "name": "Hrishikesh Gaming Browser",
+  "short_name": "Hrishikesh",
+  "description": "Hrishikesh gaming home screen and launcher",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07080c",
+  "theme_color": "#09090d",
+  "icons": [
+    {
+      "src": "./icons/hrx-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/hrx-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

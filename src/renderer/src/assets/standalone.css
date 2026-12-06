@@ -24,6 +24,7 @@ button {
 }
 .standalone-home {
   position: relative;
+  width: 100%;
   min-height: 100vh;
   overflow: hidden;
   isolation: isolate;
@@ -672,7 +673,7 @@ button {
   background: #e62b51;
   font-weight: 700;
 }
-@media (max-width: 700px) {
+@media (max-width: 768px) {
   .standalone-bar {
     height: 54px;
     padding: 0 14px;

@@ -15,6 +15,14 @@ if (window.api) {
     )
   })
 } else {
+  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./service-worker.js').catch((error) => {
+        console.warn('Hrishikesh offline support could not be enabled:', error)
+      })
+    })
+  }
+
   root.render(
     <StrictMode>
       <StandaloneHome />
