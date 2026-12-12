@@ -8,6 +8,14 @@ const api = {
   saveAiCode: (name, code) => ipcRenderer.invoke('browser:save-ai-code', { name, code }),
   setWindowTitle: (title) => ipcRenderer.invoke('browser:set-window-title', title),
   getAppVersion: () => ipcRenderer.invoke('browser:get-app-version'),
+  checkForUpdates: () => ipcRenderer.invoke('browser:check-for-updates'),
+  downloadUpdate: () => ipcRenderer.invoke('browser:download-update'),
+  installUpdate: () => ipcRenderer.invoke('browser:install-update'),
+  onUpdateStatus: (callback) => {
+    const listener = (_event, status) => callback(status)
+    ipcRenderer.on('browser:update-status', listener)
+    return () => ipcRenderer.removeListener('browser:update-status', listener)
+  },
   copyText: (text) => ipcRenderer.invoke('browser:copy-text', text),
   getGoogleAccountState: () => ipcRenderer.invoke('browser:get-google-account-state'),
   signOutGoogle: () => ipcRenderer.invoke('browser:sign-out-google'),

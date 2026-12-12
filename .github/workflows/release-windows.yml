@@ -1,0 +1,86 @@
+name: Publish Windows release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Prepare draft release
+        id: release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs')
+            const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version
+            const tag_name = `v${version}`
+            let release
+            try {
+              release = (await github.rest.repos.getReleaseByTag({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag: tag_name
+              })).data
+            } catch (error) {
+              if (error.status !== 404) throw error
+              release = (await github.rest.repos.createRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag_name,
+                target_commitish: context.sha,
+                name: `Hrishikesh Browser ${version}`,
+                body: `Windows update release ${version}.`,
+                draft: true,
+                prerelease: false
+              })).data
+            }
+            core.setOutput('release_id', release.id)
+            core.setOutput('tag_name', tag_name)
+            core.setOutput('should_publish', release.draft ? 'true' : 'false')
+
+      - name: Install dependencies
+        if: steps.release.outputs.should_publish == 'true'
+        run: npm ci
+
+      - name: Lint
+        if: steps.release.outputs.should_publish == 'true'
+        run: npm run lint
+
+      - name: Build renderer and Electron app
+        if: steps.release.outputs.should_publish == 'true'
+        run: npm run build
+
+      - name: Build and publish Windows installer
+        if: steps.release.outputs.should_publish == 'true'
+        run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Publish release after uploading installer
+        if: steps.release.outputs.should_publish == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: Number('${{ steps.release.outputs.release_id }}'),
+              draft: false,
+              prerelease: false,
+              make_latest: 'true'
+            })

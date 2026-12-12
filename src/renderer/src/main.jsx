@@ -17,8 +17,31 @@ if (window.api) {
 } else {
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./service-worker.js').catch((error) => {
-        console.warn('Hrishikesh offline support could not be enabled:', error)
+      const hadController = Boolean(navigator.serviceWorker.controller)
+      navigator.serviceWorker
+        .register('./service-worker.js')
+        .then((registration) => {
+          const announceUpdate = () => {
+            if (hadController) window.dispatchEvent(new Event('hrx-update-ready'))
+          }
+
+          if (registration.waiting && hadController) announceUpdate()
+
+          registration.addEventListener('updatefound', () => {
+            const installing = registration.installing
+            installing?.addEventListener('statechange', () => {
+              if (installing.state === 'installed') announceUpdate()
+            })
+          })
+
+          void registration.update().catch(() => {})
+        })
+        .catch((error) => {
+          console.warn('Hrishikesh offline support could not be enabled:', error)
+        })
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (window.hrxApplyAvailableUpdate) window.location.reload()
       })
     })
   }

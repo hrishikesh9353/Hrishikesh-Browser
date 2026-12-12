@@ -56,12 +56,29 @@ function StandaloneHome() {
   const [shortcutUrl, setShortcutUrl] = useState('')
   const [shortcutError, setShortcutError] = useState('')
   const [now, setNow] = useState(new Date())
+  const [updateReady, setUpdateReady] = useState(false)
   const inputRef = useRef(null)
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60_000)
     return () => window.clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    const showUpdate = () => setUpdateReady(true)
+    window.addEventListener('hrx-update-ready', showUpdate)
+    return () => window.removeEventListener('hrx-update-ready', showUpdate)
+  }, [])
+
+  const applyAvailableUpdate = async () => {
+    window.hrxApplyAvailableUpdate = true
+    const registration = await navigator.serviceWorker?.getRegistration()
+    if (registration?.waiting) {
+      registration.waiting.postMessage({ type: 'HRX_APPLY_UPDATE' })
+    } else {
+      window.location.reload()
+    }
+  }
 
   useEffect(() => {
     if (!supabase) return undefined
@@ -209,6 +226,28 @@ function StandaloneHome() {
 
   return (
     <main className="standalone-home">
+      {updateReady && (
+        <div className="standalone-update-backdrop" role="presentation">
+          <section
+            className="standalone-update-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="standalone-update-title"
+          >
+            <span className="standalone-update-kicker">HRX SYSTEM UPDATE</span>
+            <h2 id="standalone-update-title">Your new update is ready</h2>
+            <p>Refresh Hrishikesh now to use the latest version.</p>
+            <div className="standalone-update-actions">
+              <button type="button" onClick={() => setUpdateReady(false)}>
+                Later
+              </button>
+              <button type="button" onClick={() => void applyAvailableUpdate()}>
+                Update now <span aria-hidden="true">↗</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       <header className="standalone-bar">
         <div className="standalone-brand">
           <img src={mark} alt="" />

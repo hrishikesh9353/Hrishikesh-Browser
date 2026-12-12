@@ -16,7 +16,10 @@ import { promisify } from 'node:util'
 import { basename, join, resolve } from 'path'
 import { randomUUID } from 'crypto'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import electronUpdater from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
+
+const { autoUpdater } = electronUpdater
 
 const toolbarHeight = 86
 const execFileAsync = promisify(execFile)
@@ -1115,6 +1118,48 @@ app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.hrishikesh.browser')
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
 
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = false
+  autoUpdater.allowDowngrade = false
+  autoUpdater.on('checking-for-update', () => sendUpdateStatus({ status: 'checking' }))
+  autoUpdater.on('update-available', (info) =>
+    sendUpdateStatus({ status: 'available', version: info.version })
+  )
+  autoUpdater.on('update-not-available', (info) =>
+    sendUpdateStatus({ status: 'current', version: info.version })
+  )
+  autoUpdater.on('download-progress', (progress) =>
+    sendUpdateStatus({ status: 'downloading', percent: Math.round(progress.percent) })
+  )
+  autoUpdater.on('update-downloaded', (info) =>
+    sendUpdateStatus({ status: 'downloaded', version: info.version })
+  )
+  autoUpdater.on('error', (error) => {
+    console.error('[Hrishikesh] Update error:', error)
+    sendUpdateStatus({ status: 'error', message: 'Update check failed. Try again later.' })
+  })
+
+  ipcMain.handle('browser:check-for-updates', (event) => {
+    if (!getTrustedMainWindow(event)) return { supported: false }
+    if (is.dev || process.platform !== 'win32') return { supported: false }
+    autoUpdater.checkForUpdates().catch((error) => {
+      console.error('[Hrishikesh] Update check failed:', error)
+    })
+    return { supported: true }
+  })
+  ipcMain.handle('browser:download-update', (event) => {
+    if (!getTrustedMainWindow(event) || is.dev || process.platform !== 'win32') return false
+    autoUpdater.downloadUpdate().catch((error) => {
+      console.error('[Hrishikesh] Update download failed:', error)
+    })
+    return true
+  })
+  ipcMain.handle('browser:install-update', (event) => {
+    if (!getTrustedMainWindow(event) || is.dev || process.platform !== 'win32') return false
+    autoUpdater.quitAndInstall(false, true)
+    return true
+  })
+
   ipcMain.handle('browser:get-preferences', async (event) => {
     if (!getTrustedMainWindow(event)) return null
     try {
@@ -2175,6 +2220,14 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
+
+function sendUpdateStatus(status) {
+  for (const [window, data] of browserWindows) {
+    if (!window.isDestroyed() && !data?.incognito && !window.webContents.isDestroyed()) {
+      window.webContents.send('browser:update-status', status)
+    }
+  }
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

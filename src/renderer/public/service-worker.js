@@ -2,7 +2,11 @@ const CACHE_PREFIX = 'hrx-shell-'
 const CACHE_NAME = `${CACHE_PREFIX}v1`
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting())
+  event.waitUntil(Promise.resolve())
+})
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'HRX_APPLY_UPDATE') void self.skipWaiting()
 })
 
 self.addEventListener('activate', (event) => {

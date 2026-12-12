@@ -25,3 +25,6 @@ release
 *.sqlite
 *.db
 .npm-cache/
+/.gradle-home/
+/.android-user/
+/build-user-android/

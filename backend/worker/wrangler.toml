@@ -12,6 +12,11 @@ not_found_handling = "single-page-application"
 HRX_FREE_DAILY_LIMIT = "25"
 HRX_GO_DAILY_LIMIT = "250"
 HRX_PRO_DAILY_LIMIT = "1000"
+HRX_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+HRX_AI_MAX_TOKENS = "1024"
+
+[ai]
+binding = "AI"
 
 # Set PAGES_ORIGIN to the exact deployed Pages origin before deployment.
 # Store credentials with `wrangler secret put`; never place them in this file.

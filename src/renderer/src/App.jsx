@@ -429,6 +429,11 @@ function App() {
   const [hrxAiDarkMode, setHrxAiDarkMode] = useState(
     () => window.localStorage.getItem('hrx-ai-dark-mode') === 'on'
   )
+  const [hrxAiWorkspace, setHrxAiWorkspace] = useState(() =>
+    window.localStorage.getItem('hrx-ai-active-workspace') === 'HRX Code' ? 'HRX Code' : 'HRX AI'
+  )
+  const [hrxAiWorkspaceMenuOpen, setHrxAiWorkspaceMenuOpen] = useState(false)
+  const hrxAiWorkspaceMenuRef = useRef(null)
   const [hrxAiSidebarOpen, setHrxAiSidebarOpen] = useState(true)
   const [hrxAiTemporary, setHrxAiTemporary] = useState(false)
   const [hrxAiToolNotice, setHrxAiToolNotice] = useState('')
@@ -446,9 +451,10 @@ function App() {
   const [hrxAiActiveSection, setHrxAiActiveSection] = useState('Chat')
   const [hrxAiWorkspaceData, setHrxAiWorkspaceData] = useState(() => {
     try {
-      return JSON.parse(window.localStorage.getItem('hrx-ai-workspace-data') || '{}')
+      const stored = JSON.parse(window.localStorage.getItem('hrx-ai-workspace-data') || '{}')
+      return stored['HRX AI'] || stored['HRX Code'] ? stored : { 'HRX AI': stored, 'HRX Code': {} }
     } catch {
-      return {}
+      return { 'HRX AI': {}, 'HRX Code': {} }
     }
   })
   const [hrxAiWorkspaceDraft, setHrxAiWorkspaceDraft] = useState('')
@@ -483,7 +489,22 @@ function App() {
   const hrxAiAttachMenuRef = useRef(null)
   const hrxAiProfileMenuRef = useRef(null)
   const hrxAiStreamRequestRef = useRef(null)
-  const [hrxAiInput, setHrxAiInput] = useState('')
+  const [hrxAiWorkspaceDrafts, setHrxAiWorkspaceDrafts] = useState(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem('hrx-ai-workspace-drafts') || '{}')
+    } catch {
+      return {}
+    }
+  })
+  const [hrxAiInput, setHrxAiInput] = useState(() => {
+    try {
+      const activeWorkspace = window.localStorage.getItem('hrx-ai-active-workspace') || 'HRX AI'
+      const drafts = JSON.parse(window.localStorage.getItem('hrx-ai-workspace-drafts') || '{}')
+      return drafts[activeWorkspace] || ''
+    } catch {
+      return ''
+    }
+  })
   const [hrxAiBusy, setHrxAiBusy] = useState(false)
   const [hrxAiNotice, setHrxAiNotice] = useState('')
   const [hrxAgentMode, setHrxAgentMode] = useState(
@@ -543,6 +564,21 @@ function App() {
   }, [hrxAiProfileMenuOpen])
 
   useEffect(() => {
+    if (!hrxAiWorkspaceMenuOpen) return undefined
+    const close = (event) => {
+      if (event.type === 'keydown' && event.key === 'Escape') setHrxAiWorkspaceMenuOpen(false)
+      if (event.type === 'mousedown' && !hrxAiWorkspaceMenuRef.current?.contains(event.target))
+        setHrxAiWorkspaceMenuOpen(false)
+    }
+    document.addEventListener('keydown', close)
+    document.addEventListener('mousedown', close)
+    return () => {
+      document.removeEventListener('keydown', close)
+      document.removeEventListener('mousedown', close)
+    }
+  }, [hrxAiWorkspaceMenuOpen])
+
+  useEffect(() => {
     const focusSearch = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
@@ -554,8 +590,40 @@ function App() {
   }, [])
 
   const updateHrxAiWorkspaceData = (next) => {
-    setHrxAiWorkspaceData(next)
-    window.localStorage.setItem('hrx-ai-workspace-data', JSON.stringify(next))
+    const updated = { ...hrxAiWorkspaceData, [hrxAiWorkspace]: next }
+    setHrxAiWorkspaceData(updated)
+    window.localStorage.setItem('hrx-ai-workspace-data', JSON.stringify(updated))
+  }
+
+  const activeHrxAiWorkspaceData = hrxAiWorkspaceData[hrxAiWorkspace] || {}
+
+  const switchHrxAiWorkspace = (workspace) => {
+    if (workspace === hrxAiWorkspace) {
+      setHrxAiWorkspaceMenuOpen(false)
+      return
+    }
+    const drafts = { ...hrxAiWorkspaceDrafts, [hrxAiWorkspace]: hrxAiInput }
+    setHrxAiWorkspaceDrafts(drafts)
+    window.localStorage.setItem('hrx-ai-workspace-drafts', JSON.stringify(drafts))
+    setHrxAiWorkspace(workspace)
+    window.localStorage.setItem('hrx-ai-active-workspace', workspace)
+    setHrxAiInput(drafts[workspace] || '')
+    const workspaceChats = hrxAiConversations.filter(
+      (conversation) => (conversation.workspace || 'HRX AI') === workspace
+    )
+    const nextConversation = workspaceChats[0] || null
+    setActiveHrxAiConversationId(nextConversation?.id || null)
+    setHrxAiMessages(nextConversation?.messages || [])
+    setHrxAiNotice('')
+    setHrxAiActiveSection('Chat')
+    setHrxAiWorkspaceMenuOpen(false)
+  }
+
+  const updateHrxAiInput = (value) => {
+    setHrxAiInput(value)
+    const drafts = { ...hrxAiWorkspaceDrafts, [hrxAiWorkspace]: value }
+    setHrxAiWorkspaceDrafts(drafts)
+    window.localStorage.setItem('hrx-ai-workspace-drafts', JSON.stringify(drafts))
   }
   const openHrxAiSection = (section) => {
     setHrxAiActiveSection(section)
@@ -807,6 +875,7 @@ function App() {
   const [tabSearchQuery, setTabSearchQuery] = useState('')
   const [windowName, setWindowName] = useState('')
   const [appVersion, setAppVersion] = useState('')
+  const [appUpdate, setAppUpdate] = useState(null)
   const [issueReportText, setIssueReportText] = useState('')
   const [issueReportNotice, setIssueReportNotice] = useState('')
   const [clearDataConfirm, setClearDataConfirm] = useState(false)
@@ -1007,6 +1076,17 @@ function App() {
 
   useEffect(() => {
     window.api.getAppVersion().then(setAppVersion)
+  }, [])
+
+  useEffect(() => {
+    const unsubscribe = window.api.onUpdateStatus((status) => {
+      setAppUpdate(status)
+      if (status.status === 'current') {
+        setBrowserNotice('Hrishikesh is up to date.')
+      }
+    })
+    window.api.checkForUpdates().catch(() => {})
+    return unsubscribe
   }, [])
 
   useEffect(() => {
@@ -1618,7 +1698,7 @@ function App() {
     find: ['Find in page', 'Cut', 'Copy', 'Paste'],
     cast: ['HrishikeshCast', 'Share current page by QR', 'Windows wireless display'],
     'more-tools': ['Tab search', 'Name this window', 'Developer tools'],
-    help: ['About Hrishikesh', "What's new", 'Help center', 'Report an issue'],
+    help: ['Check for updates', 'About Hrishikesh', "What's new", 'Help center', 'Report an issue'],
     settings: ['Customize Hrishikesh', 'Privacy and browsing data', 'Profile and sync']
   }
 
@@ -1806,7 +1886,8 @@ function App() {
       title: prior?.title || firstUserMessage.slice(0, 48) || 'New chat',
       messages,
       updatedAt: Date.now(),
-      pinned: Boolean(prior?.pinned)
+      pinned: Boolean(prior?.pinned),
+      workspace: prior?.workspace || hrxAiWorkspace
     }
     const next = [conversation, ...hrxAiConversations.filter((item) => item.id !== id)]
     setHrxAiConversations(next)
@@ -1940,7 +2021,7 @@ function App() {
     persistHrxAiConversation(conversationId, nextMessages)
     const requestId = crypto.randomUUID()
     hrxAiStreamRequestRef.current = requestId
-    setHrxAiInput('')
+    updateHrxAiInput('')
     setHrxAiAttachmentText('')
     setHrxAiAttachmentName('')
     setHrxAiBusy(true)
@@ -2638,6 +2719,81 @@ function App() {
         '--home-photo-position': photoX + '% ' + photoY + '%'
       }}
     >
+      {appUpdate &&
+        ['checking', 'available', 'downloading', 'downloaded', 'error'].includes(
+          appUpdate.status
+        ) && (
+          <div className="hrx-update-backdrop" role="presentation">
+            <section
+              className="hrx-update-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="hrx-update-title"
+            >
+              <div className="hrx-update-mark" aria-hidden="true">
+                H
+              </div>
+              <div className="hrx-update-copy">
+                <p className="hrx-update-kicker">HRX SYSTEM UPDATE</p>
+                <h2 id="hrx-update-title">
+                  {appUpdate.status === 'checking' && 'Checking for updates'}
+                  {appUpdate.status === 'available' && 'Update ready'}
+                  {appUpdate.status === 'downloading' && 'Downloading update'}
+                  {appUpdate.status === 'downloaded' && 'Ready to install'}
+                  {appUpdate.status === 'error' && 'Update unavailable'}
+                </h2>
+                <p>
+                  {appUpdate.status === 'checking' && 'Scanning the release channel…'}
+                  {appUpdate.status === 'available' &&
+                    `Version ${appUpdate.version} is ready to download.`}
+                  {appUpdate.status === 'downloading' &&
+                    `Downloading version ${appUpdate.version || ''} · ${appUpdate.percent || 0}%`}
+                  {appUpdate.status === 'downloaded' &&
+                    `Version ${appUpdate.version} has downloaded. Restart Hrishikesh to finish.`}
+                  {appUpdate.status === 'error' &&
+                    (appUpdate.message || 'Try checking again later.')}
+                </p>
+                {appUpdate.status === 'downloading' && (
+                  <div className="hrx-update-progress">
+                    <span style={{ width: `${appUpdate.percent || 0}%` }} />
+                  </div>
+                )}
+                <div className="hrx-update-actions">
+                  {appUpdate.status === 'available' && (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => window.api.downloadUpdate()}
+                    >
+                      Download update
+                    </button>
+                  )}
+                  {appUpdate.status === 'downloaded' && (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => window.api.installUpdate()}
+                    >
+                      Restart and install
+                    </button>
+                  )}
+                  {appUpdate.status === 'error' && (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => window.api.checkForUpdates()}
+                    >
+                      Try again
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setAppUpdate(null)}>
+                    Later
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
       <div className="browser-toolbar">
         <button type="button" aria-label="Back" title="Back" disabled={!canGoBack} onClick={goBack}>
           ←
@@ -4310,7 +4466,17 @@ function App() {
                       className="browser-menu-hover-item"
                       key={item}
                       onClick={() => {
-                        if (hoveredBrowserMenuView === 'help' && item === 'Help center') {
+                        if (hoveredBrowserMenuView === 'help' && item === 'Check for updates') {
+                          setAppUpdate({ status: 'checking' })
+                          window.api.checkForUpdates().then((result) => {
+                            if (!result?.supported) {
+                              setAppUpdate(null)
+                              setBrowserNotice(
+                                'App updates are available in the installed Windows app.'
+                              )
+                            }
+                          })
+                        } else if (hoveredBrowserMenuView === 'help' && item === 'Help center') {
                           setBrowserMenuOpen(false)
                           setBrowserMenuView('')
                           setAccountPageTabId(null)
@@ -6793,6 +6959,60 @@ function App() {
             </header>
             <div className="hrx-ai-shell">
               <aside className="hrx-ai-conversation-list" aria-label="Saved conversations">
+                <div className="hrx-ai-workspace-switcher" ref={hrxAiWorkspaceMenuRef}>
+                  <button
+                    className="hrx-ai-workspace-trigger"
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={hrxAiWorkspaceMenuOpen}
+                    onClick={() => setHrxAiWorkspaceMenuOpen((open) => !open)}
+                  >
+                    <span className="hrx-ai-workspace-mark" aria-hidden="true">
+                      {hrxAiWorkspace === 'HRX AI' ? '✦' : '</>'}
+                    </span>
+                    <span className="hrx-ai-workspace-trigger-copy">
+                      <small>WORKSPACE</small>
+                      <strong>{hrxAiWorkspace}</strong>
+                    </span>
+                    <span className="hrx-ai-workspace-chevron" aria-hidden="true">
+                      {hrxAiWorkspaceMenuOpen ? '⌃' : '⌄'}
+                    </span>
+                  </button>
+                  {hrxAiWorkspaceMenuOpen && (
+                    <div
+                      className="hrx-ai-workspace-menu"
+                      role="menu"
+                      aria-label="Choose workspace"
+                    >
+                      {[
+                        ['HRX AI', '✦', 'Create, Learn, Explore'],
+                        ['HRX Code', '</>', 'Build, Debug, Ship']
+                      ].map(([workspace, icon, description]) => (
+                        <button
+                          key={workspace}
+                          className={`hrx-ai-workspace-option${hrxAiWorkspace === workspace ? ' active' : ''}`}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={hrxAiWorkspace === workspace}
+                          onClick={() => switchHrxAiWorkspace(workspace)}
+                        >
+                          <span className="hrx-ai-workspace-mark" aria-hidden="true">
+                            {icon}
+                          </span>
+                          <span className="hrx-ai-workspace-option-copy">
+                            <strong>{workspace}</strong>
+                            <small>{description}</small>
+                          </span>
+                          {hrxAiWorkspace === workspace && (
+                            <span className="hrx-ai-workspace-check" aria-label="Selected">
+                              ✓
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div className="hrx-ai-sidebar-brand">
                   <span className="hrx-ai-sidebar-logo">
                     H<i />
@@ -6810,7 +7030,7 @@ function App() {
                     setHrxAiNotice('')
                   }}
                 >
-                  <span>＋</span> New chat
+                  <span>＋</span> New {hrxAiWorkspace === 'HRX Code' ? 'build chat' : 'chat'}
                 </button>
                 <label className="hrx-ai-chat-search">
                   <span>⌕</span>
@@ -6859,14 +7079,15 @@ function App() {
                 {hrxAiConversations
                   .filter(
                     (conversation) =>
-                      conversation.title
+                      (conversation.workspace || 'HRX AI') === hrxAiWorkspace &&
+                      (conversation.title
                         .toLowerCase()
                         .includes(hrxAiConversationSearch.toLowerCase()) ||
-                      conversation.messages?.some((message) =>
-                        message.content
-                          ?.toLowerCase()
-                          .includes(hrxAiConversationSearch.toLowerCase())
-                      )
+                        conversation.messages?.some((message) =>
+                          message.content
+                            ?.toLowerCase()
+                            .includes(hrxAiConversationSearch.toLowerCase())
+                        ))
                   )
                   .sort(
                     (left, right) =>
@@ -6951,6 +7172,15 @@ function App() {
                       </button>
                     </div>
                   ))}
+                {!hrxAiConversations.some(
+                  (conversation) => (conversation.workspace || 'HRX AI') === hrxAiWorkspace
+                ) && (
+                  <p className="hrx-ai-workspace-empty-recent">
+                    {hrxAiWorkspace === 'HRX Code'
+                      ? 'Your build chats will appear here.'
+                      : 'Your recent chats will appear here.'}
+                  </p>
+                )}
                 <div className="hrx-ai-sidebar-account" ref={hrxAiProfileMenuRef}>
                   <span>{hrxAccountUser?.email?.slice(0, 1).toUpperCase() || 'H'}</span>
                   <div>
@@ -7122,20 +7352,22 @@ function App() {
                       </div>
                     ) : hrxAiActiveSection === 'Library' ? (
                       <div className="hrx-ai-section-card">
-                        {hrxAiConversations.map((chat) => (
-                          <button
-                            type="button"
-                            key={chat.id}
-                            onClick={() => {
-                              setActiveHrxAiConversationId(chat.id)
-                              setHrxAiMessages(chat.messages || [])
-                              openHrxAiSection('Chat')
-                            }}
-                          >
-                            {chat.title}
-                          </button>
-                        ))}
-                        {(hrxAiWorkspaceData.Library || []).map((item) => (
+                        {hrxAiConversations
+                          .filter((chat) => (chat.workspace || 'HRX AI') === hrxAiWorkspace)
+                          .map((chat) => (
+                            <button
+                              type="button"
+                              key={chat.id}
+                              onClick={() => {
+                                setActiveHrxAiConversationId(chat.id)
+                                setHrxAiMessages(chat.messages || [])
+                                openHrxAiSection('Chat')
+                              }}
+                            >
+                              {chat.title}
+                            </button>
+                          ))}
+                        {(activeHrxAiWorkspaceData.Library || []).map((item) => (
                           <p key={item.id}>{item.text}</p>
                         ))}
                       </div>
@@ -7161,9 +7393,9 @@ function App() {
                           disabled={!hrxAiWorkspaceDraft.trim()}
                           onClick={() => {
                             const bucket = hrxAiActiveSection
-                            const current = hrxAiWorkspaceData[bucket] || []
+                            const current = activeHrxAiWorkspaceData[bucket] || []
                             updateHrxAiWorkspaceData({
-                              ...hrxAiWorkspaceData,
+                              ...activeHrxAiWorkspaceData,
                               [bucket]: [
                                 {
                                   id: crypto.randomUUID(),
@@ -7185,16 +7417,16 @@ function App() {
                         >
                           Save item
                         </button>
-                        {(hrxAiWorkspaceData[hrxAiActiveSection] || []).map((item) => (
+                        {(activeHrxAiWorkspaceData[hrxAiActiveSection] || []).map((item) => (
                           <article className="hrx-ai-saved-item" key={item.id}>
                             <p>{item.text}</p>
                             <button
                               type="button"
                               onClick={() =>
                                 updateHrxAiWorkspaceData({
-                                  ...hrxAiWorkspaceData,
+                                  ...activeHrxAiWorkspaceData,
                                   [hrxAiActiveSection]: (
-                                    hrxAiWorkspaceData[hrxAiActiveSection] || []
+                                    activeHrxAiWorkspaceData[hrxAiActiveSection] || []
                                   ).filter((row) => row.id !== item.id)
                                 })
                               }
@@ -7210,7 +7442,7 @@ function App() {
                   <>
                     <div className="hrx-ai-workspace-toolbar">
                       <span>
-                        Workspace <b>›</b> New chat
+                        {hrxAiWorkspace} <b>›</b> New chat
                       </span>
                       {hrxAiTemporary && <strong>◌ TEMPORARY · NOT SAVED</strong>}
                     </div>
@@ -7221,11 +7453,23 @@ function App() {
                           <b>✦</b>
                           <span />
                         </div>
-                        <span className="hrx-ai-eyebrow">YOUR PERSONAL AI WORKSPACE</span>
-                        <h1 id="hrx-ai-title">
-                          {getHrxAiGreeting(hrxAiGreetingTime)}, <em>Hrishikesh</em>
-                        </h1>
-                        <p>Ask, create, learn or build. What are we working on today?</p>
+                        <span className="hrx-ai-eyebrow">
+                          {hrxAiWorkspace === 'HRX Code'
+                            ? 'BUILD · DEBUG · SHIP'
+                            : 'YOUR PERSONAL AI WORKSPACE'}
+                        </span>
+                        {hrxAiWorkspace === 'HRX Code' ? (
+                          <h1 id="hrx-ai-title">What should we build?</h1>
+                        ) : (
+                          <h1 id="hrx-ai-title">
+                            {getHrxAiGreeting(hrxAiGreetingTime)}, <em>Hrishikesh</em>
+                          </h1>
+                        )}
+                        <p>
+                          {hrxAiWorkspace === 'HRX Code'
+                            ? 'Shape an idea, fix a bug, or get a project ready to ship.'
+                            : 'Ask, create, learn or explore. What are we working on today?'}
+                        </p>
                         <div className="hrx-ai-hero-glow" aria-hidden="true" />
                       </div>
                     )}
@@ -7318,8 +7562,16 @@ function App() {
                             <span>H</span>
                             <i>✦</i>
                           </div>
-                          <h2>What are we building today?</h2>
-                          <p>Your private assistant, ready when your local model is connected.</p>
+                          <h2>
+                            {hrxAiWorkspace === 'HRX Code'
+                              ? 'Start with a build or a bug.'
+                              : 'What are we working on today?'}
+                          </h2>
+                          <p>
+                            {hrxAiWorkspace === 'HRX Code'
+                              ? 'Your coding workspace is ready when a local model is connected.'
+                              : 'Your private assistant, ready when your local model is connected.'}
+                          </p>
                         </div>
                       ) : (
                         hrxAiMessages.map((message, index) => (
@@ -7396,14 +7648,27 @@ function App() {
                     )}
                     {hrxAiMessages.length === 0 && (
                       <div className="hrx-ai-quick-prompts" aria-label="Suggested prompts">
-                        {[
-                          ['▤', 'Summarize my notes'],
-                          ['⌘', 'Debug my code'],
-                          ['✳', 'Quiz me for exams'],
-                          ['✉', 'Draft an email'],
-                          ['◷', 'Make a study plan']
-                        ].map(([icon, prompt]) => (
-                          <button type="button" key={prompt} onClick={() => setHrxAiInput(prompt)}>
+                        {(hrxAiWorkspace === 'HRX Code'
+                          ? [
+                              ['⌘', 'Build a website'],
+                              ['⚒', 'Fix a bug'],
+                              ['⌕', 'Review my code'],
+                              ['▤', 'Create an API'],
+                              ['↗', 'Prepare a README']
+                            ]
+                          : [
+                              ['▤', 'Summarize my notes'],
+                              ['⌘', 'Debug my code'],
+                              ['✳', 'Quiz me for exams'],
+                              ['✉', 'Draft an email'],
+                              ['◷', 'Make a study plan']
+                            ]
+                        ).map(([icon, prompt]) => (
+                          <button
+                            type="button"
+                            key={prompt}
+                            onClick={() => updateHrxAiInput(prompt)}
+                          >
                             <span>{icon}</span>
                             {prompt}
                           </button>
@@ -7412,9 +7677,9 @@ function App() {
                     )}
                     <form className="hrx-ai-composer" onSubmit={submitHrxAiMessage}>
                       <textarea
-                        aria-label="Message Hrishikesh AI"
+                        aria-label={`Message ${hrxAiWorkspace}`}
                         value={hrxAiInput}
-                        onChange={(event) => setHrxAiInput(event.target.value)}
+                        onChange={(event) => updateHrxAiInput(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' && !event.shiftKey) {
                             event.preventDefault()
@@ -7431,9 +7696,11 @@ function App() {
                           }
                         }}
                         placeholder={
-                          hrxAiModels.length
-                            ? 'Message Hrishikesh AI…'
-                            : 'Connect local AI to start chatting'
+                          !hrxAiModels.length
+                            ? 'Connect local AI to start chatting'
+                            : hrxAiWorkspace === 'HRX Code'
+                              ? 'Describe what you want to build or fix…'
+                              : 'Message Hrishikesh AI…'
                         }
                         disabled={!hrxAiModels.length || hrxAiBusy}
                         rows={1}
@@ -7631,9 +7898,7 @@ function App() {
                             const recognition = new Speech()
                             recognition.lang = navigator.language || 'en-US'
                             recognition.onresult = (event) =>
-                              setHrxAiInput(
-                                (current) => `${current}${event.results[0][0].transcript}`
-                              )
+                              updateHrxAiInput(`${hrxAiInput}${event.results[0][0].transcript}`)
                             recognition.onerror = () =>
                               setHrxAiToolNotice(
                                 'Microphone permission or speech recognition failed.'
@@ -7707,11 +7972,11 @@ function App() {
                             }
                             onClick={() => {
                               if (title === 'Code Lab')
-                                setHrxAiInput(
+                                updateHrxAiInput(
                                   'Help me write and debug code. Include the code or error here: '
                                 )
                               else if (title === 'Study Mode')
-                                setHrxAiInput('Teach me this topic step by step, then quiz me: ')
+                                updateHrxAiInput('Teach me this topic step by step, then quiz me: ')
                               else if (title === 'Image Studio') hrxAiPhotoInputRef.current?.click()
                               else if (title === 'Files & Data') hrxAiFileInputRef.current?.click()
                               else if (title === 'Agent Mode') {

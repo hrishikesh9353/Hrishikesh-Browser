@@ -28,6 +28,24 @@ npm run build:win
 
 The configured Windows package output is `release/win-x64`. `npm run build` also produces the production web renderer at `out/renderer`.
 
+### Windows SmartScreen and signing
+
+The regular `npm run build:win` command creates an unsigned installer unless a signing certificate is configured. Windows SmartScreen may then show “Windows protected your PC” because the downloaded file has no trusted publisher signature and little or no download reputation. This is a reputation warning, not proof that the app is malware; only run an installer you obtained from the official Hrishikesh release page and trust.
+
+For your own copy, open **More info** in the SmartScreen dialog to reveal the publisher and **Run anyway** option. If that option is absent or managed by an organization, do not disable SmartScreen; use the web/PWA version or ask the device administrator.
+
+For public Windows releases, obtain a code-signing certificate from a trusted certificate authority and protect its private key. Keep the PFX outside the repository (PFX files are ignored by Git), then set `CSC_LINK` to its local path and, if it has a password, `CSC_KEY_PASSWORD` in the build environment. Do not commit the certificate or password. Build with:
+
+```powershell
+$env:CSC_LINK = 'C:\secure\hrishikesh-signing.pfx'
+$env:CSC_KEY_PASSWORD = 'your-certificate-password'
+npm run build:win:signed
+```
+
+`CSC_KEY_PASSWORD` is optional for a passwordless certificate. The signed command stops before building if `CSC_LINK` is missing. Verify the resulting installer signature in PowerShell with `Get-AuthenticodeSignature .\release\win-x64\hrishikesh-browser-1.0.2-setup.exe`. It should report `Valid` and the expected publisher. Do not publish it if signature validation fails.
+
+Signing identifies the publisher and helps reputation carry across releases, but it does **not** guarantee that first-time downloads will immediately stop showing SmartScreen warnings. Reputation accumulates over time. Publishing through Microsoft Store is Microsoft's simplest distribution path for avoiding SmartScreen download warnings.
+
 ## Android wrapper
 
 The Capacitor wrapper renders the standalone home experience; it is not a full multi-tab Android browser. To sync and build it:

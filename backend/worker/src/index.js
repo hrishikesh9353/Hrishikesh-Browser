@@ -221,6 +221,20 @@ async function verifyRazorpaySignature(env, orderId, paymentId, signature) {
 }
 
 async function callModel(env, messages, signal) {
+  if (env.AI) {
+    const model = env.HRX_AI_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+    const result = await env.AI.run(
+      model,
+      {
+        messages,
+        max_tokens: Number(env.HRX_AI_MAX_TOKENS) || 1024
+      },
+      signal ? { signal } : undefined
+    )
+    const answer = typeof result?.response === 'string' ? result.response : ''
+    return { data: result, answer, model }
+  }
+
   if (!env.HRX_AI_URL)
     throw Object.assign(new Error('Hosted Hrishikesh AI is not configured.'), { status: 503 })
   const response = await fetch(env.HRX_AI_URL, {
@@ -235,7 +249,15 @@ async function callModel(env, messages, signal) {
   const data = await response.json().catch(() => ({}))
   if (!response.ok)
     throw Object.assign(new Error('The configured AI service could not answer.'), { status: 502 })
-  return { data, answer: data.choices?.[0]?.message?.content || data.message?.content || '' }
+  return {
+    data,
+    answer: data.choices?.[0]?.message?.content || data.message?.content || '',
+    model: data.model || env.HRX_AI_MODEL || 'hrx-default'
+  }
+}
+
+function aiConfigured(env) {
+  return Boolean(env.AI || env.HRX_AI_URL)
 }
 
 function isAuthorizedOrigin(origin, env) {
@@ -267,7 +289,7 @@ app.get('/health', (c) =>
   json(c, 200, {
     status: 'ok',
     databaseConfigured: configured(c.env),
-    aiConfigured: Boolean(c.env.HRX_AI_URL)
+    aiConfigured: aiConfigured(c.env)
   })
 )
 app.get('/api/health', (c) => json(c, 200, { ok: true, databaseConfigured: configured(c.env) }))
@@ -426,7 +448,7 @@ app.post('/api/ai/deep-research', async (c) => {
   )
   const sources = [...new Map(batches.flat().map((item) => [item.url, item])).values()].slice(0, 12)
   let report = ''
-  if (c.env.HRX_AI_URL && sources.length) {
+  if (aiConfigured(c.env) && sources.length) {
     const material = sources
       .map((item) => `${item.title}\n${item.url}\n${item.content}`)
       .join('\n\n')
@@ -453,7 +475,8 @@ app.post('/api/ai/chat', async (c) => {
     return json(c, 429, { error: 'Too many messages. Please wait a minute and try again.' })
   const plan = await getPlan(c.env, user.id)
   await consumeUsage(c.env, user.id, plan, 'chat')
-  if (!c.env.HRX_AI_URL) return json(c, 503, { error: 'Hosted Hrishikesh AI is not configured.' })
+  if (!aiConfigured(c.env))
+    return json(c, 503, { error: 'Hosted Hrishikesh AI is not configured.' })
   const body = await requestBody(c)
   const messages = Array.isArray(body.messages)
     ? body.messages
@@ -465,7 +488,7 @@ app.post('/api/ai/chat', async (c) => {
     : []
   const latestQuestion = [...messages].reverse().find((item) => item.role === 'user')
   if (!latestQuestion) return json(c, 400, { error: 'Enter a message for HRX AI.' })
-  const { data, answer } = await callModel(c.env, messages, c.req.raw.signal)
+  const { data, answer, model } = await callModel(c.env, messages, c.req.raw.signal)
   if (!answer) return json(c, 502, { error: 'The AI service returned an empty answer.' })
   await supabaseRequest(c.env, '/rest/v1/hrx_ai_messages', {
     method: 'POST',
@@ -476,7 +499,7 @@ app.post('/api/ai/chat', async (c) => {
         user_id: user.id,
         role: 'assistant',
         content: answer,
-        model: data.model || c.env.HRX_AI_MODEL || 'hrx-default'
+        model: data.model || model || c.env.HRX_AI_MODEL || 'hrx-default'
       }
     ])
   })
